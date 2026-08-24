@@ -1,4 +1,4 @@
-# 프로젝트 이름
+# 같이부릉🚗 
 
 ### 프로젝트 기간: 2026.08.24 ~ <br>
 ### [서비스 바로가기](your-link)
@@ -51,7 +51,7 @@
 | Frontend | Next.js, React, TypeScript |
 | Backend | Spring Boot, Java |
 | DevOps | GitHub Actions, Docker, Nginx, AWS |
-| AI | - |
+| AI | FastAPI, LangGraph |
 
 <br>
 
