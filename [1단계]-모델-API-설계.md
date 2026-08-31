@@ -56,16 +56,16 @@ class ReceiptResponse(BaseModel):
 
 ### 1. 미터기 (`/texi_meter`)
 
-- **주요 기능**:
-- **핵심 역할**:
+- **주요 기능**: 미터기 사진에서 택시 금액을 추출한다. 
+- **핵심 역할**: 미터기 사진에서 택시 금액을 추출하는 역할 
 - **연동**:
   - 입력: `image_URL`, `ride_channel_id`
   - 출력: `cost`
 
 ### 2. 영수증 (`/receipt`)
 
-- **주요 기능**:
-- **핵심 역할**:
+- **주요 기능**: 영수증 사진에서 영수증 정보를 추출한다. 
+- **핵심 역할**: 영수증 사진에서 송금 금액, 이체 완료 정보, 보낸사람 명, 보낸 날짜와 시각을 추출하는 역할 
 - **연동**:
   - 입력: `ride_channel_id`, `image_URL`
   - 출력: `amount_cost`, `transfer_info`, `sender_name`, `send_time`
