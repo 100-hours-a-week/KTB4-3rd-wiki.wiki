@@ -90,6 +90,7 @@ ride_channel_id : str (동승 채널 ID)
 #### Response
 
 ```
+success : bool (성공 여부)
 cost : int (택시 금액)
 ```
 
@@ -105,6 +106,7 @@ image_URL : str (영수증 사진 URL)
 #### Response
 
 ```
+success : bool (성공 여부)
 amount_cost : int (송금 금액)
 transfer_info : str (이체완료)
 sender_name : str (보낸사람 명)
