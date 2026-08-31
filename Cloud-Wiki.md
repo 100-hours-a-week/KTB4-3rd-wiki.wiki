@@ -3,7 +3,7 @@
 
 > **내 이동 조건과 가까운 모집을 발견하고 → 정원 경합 없이 팟에 합류하고 → 채팅으로 약속을 조율해 실제 이동을 완료하는 것을 서비스의 핵심 가치로 제시함**
 > 
-<img width="2048" height="1082" alt="image" src="https://github.com/user-attachments/assets/201c8c94-922c-4cd8-bb92-58134bf6f486" />
+<img width="1024" height="541" alt="image" src="https://github.com/user-attachments/assets/201c8c94-922c-4cd8-bb92-58134bf6f486" />
 
 
 핵심 플로우는 `가입·로그인 → 홈 지도 → 주변 글 탐색 → 게시글 상세 → 동승 요청 → 수락 대기 → 멤버십 확정 → 채팅리스트 → 팟 채팅 → 탑승·운행 → 평가 완료`
