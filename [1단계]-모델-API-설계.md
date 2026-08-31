@@ -1,4 +1,5 @@
 # [1단계] 모델 API 설계
+
 ## 목차
 
 - [1. API 엔드포인트 목록 및 기능](#1-api-엔드포인트-목록-및-기능)
@@ -10,11 +11,13 @@
 
 ## 1. API 엔드포인트 목록 및 기능
 
-| Method | 엔드포인트 | 기능 설명 |
-| --- | --- | --- |
-| POST | `/texi_meter` | 미터기 |
-| POST | `/receipt` | 영수증 |
-|  |  | 기능3 : 혼잡도 |
+
+| Method | 엔드포인트         | 기능 설명     |
+| ------ | ------------- | --------- |
+| POST   | `/texi_meter` | 미터기       |
+| POST   | `/receipt`    | 영수증       |
+|        |               | 기능3 : 혼잡도 |
+
 
 ---
 
@@ -34,6 +37,7 @@ class TexiMeterRequest(BaseModel):
 class ReceiptRequest(BaseModel):
     ride_channel_id: str
     image_URL: str
+    success : bool
 ```
 
 ### 공통출력스키마
@@ -48,11 +52,16 @@ class ReceiptResponse(BaseModel):
     transfer_info: str
     sender_name: str
     send_time: str
+    success : bool
 ```
 
 ---
 
+
+
 ## 3. API 역할 및 연동 관계
+
+
 
 ### 1. 미터기 (`/texi_meter`)
 
@@ -62,6 +71,8 @@ class ReceiptResponse(BaseModel):
   - 입력: `image_URL`, `ride_channel_id`
   - 출력: `cost`
 
+
+
 ### 2. 영수증 (`/receipt`)
 
 - **주요 기능**: 영수증 사진에서 영수증 정보를 추출한다. 
@@ -70,15 +81,21 @@ class ReceiptResponse(BaseModel):
   - 입력: `ride_channel_id`, `image_URL`
   - 출력: `amount_cost`, `transfer_info`, `sender_name`, `send_time`
 
+
+
 ### 3. 기능3 : 혼잡도
-
-
 
 ---
 
+
+
 ## 4. API 호출 및 응답 예시
 
+
+
 ### `/texi_meter` — POST
+
+
 
 #### Request
 
@@ -87,6 +104,8 @@ image_URL : str (미터기 사진 URL)
 ride_channel_id : str (동승 채널 ID)
 ```
 
+
+
 #### Response
 
 ```
@@ -94,7 +113,11 @@ success : bool (성공 여부)
 cost : int (택시 금액)
 ```
 
+
+
 ### `/receipt` — POST
+
+
 
 #### Request
 
@@ -102,6 +125,8 @@ cost : int (택시 금액)
 ride_channel_id : str (동승 채널 ID)
 image_URL : str (영수증 사진 URL)
 ```
+
+
 
 #### Response
 
@@ -113,4 +138,7 @@ sender_name : str (보낸사람 명)
 send_time : 날짜 or str (보낸 날짜와 시각)
 ```
 
+
+
 ### 기능3 : 혼잡도
+
