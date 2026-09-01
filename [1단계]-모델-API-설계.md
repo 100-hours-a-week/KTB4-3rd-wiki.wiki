@@ -14,9 +14,9 @@
 
 | Method | 엔드포인트         | 기능 설명     |
 | ------ | ------------- | --------- |
-| POST   | `/texi_meter` | 미터기       |
+| POST   | `/taxi_meter` | 미터기       |
 | POST   | `/receipt`    | 영수증       |
-|        |               | 기능3 : 혼잡도 |
+| POST   | `/congestion`   | 게시글에서 혼잡도 분석 |
 
 
 ---
@@ -29,7 +29,7 @@
 from pydantic import BaseModel
 
 
-class TexiMeterRequest(BaseModel):
+class TaxiMeterRequest(BaseModel):
     image_URL: str
     ride_channel_id: str
 
@@ -38,12 +38,19 @@ class ReceiptRequest(BaseModel):
     ride_channel_id: str
     image_URL: str
     success : bool
+
+
+class CongestionRequest(BaseModel):
+    post_id: str
+    content: str
+    latitude: float
+    longitude: float
 ```
 
 ### 공통출력스키마
 
 ```python
-class TexiMeterResponse(BaseModel):
+class TaxiMeterResponse(BaseModel):
     cost: int
 
 
@@ -53,6 +60,12 @@ class ReceiptResponse(BaseModel):
     sender_name: str
     send_time: str
     success : bool
+
+
+class CongestionResponse(BaseModel):
+    relevance: str
+    congestion_level: str
+    reason_codes: list[str]
 ```
 
 ---
@@ -63,7 +76,7 @@ class ReceiptResponse(BaseModel):
 
 
 
-### 1. 미터기 (`/texi_meter`)
+### 1. 미터기 (`/taxi_meter`)
 
 - **주요 기능**: 미터기 사진에서 택시 금액을 추출한다. 
 - **핵심 역할**: 미터기 사진에서 택시 금액을 추출하는 역할 
@@ -83,7 +96,10 @@ class ReceiptResponse(BaseModel):
 
 
 
-### 3. 기능3 : 혼잡도
+### 3. 혼잡도 분석 (`/congestion`)
+
+- 입력: 게시글 ID, 게시글 내용, 게시글 위치 좌표
+- 출력: 혼잡 관련 여부, 혼잡 단계, 혼잡 원인
 
 ---
 
@@ -93,7 +109,7 @@ class ReceiptResponse(BaseModel):
 
 
 
-### `/texi_meter` — POST
+### `/taxi_meter` — POST
 
 
 
@@ -140,5 +156,23 @@ send_time : 날짜 or str (보낸 날짜와 시각)
 
 
 
-### 기능3 : 혼잡도
+### `/congestion` — POST
+
+#### Request
+
+```yaml
+post_id: str # 게시글 ID
+content: str # 게시글 내용
+latitude: float # 게시글 위치의 위도
+longitude: float # 게시글 위치의 경도
+```
+
+#### Response
+
+```yaml
+relevance: str # 혼잡 관련 여부 (RELEVANT, IRRELEVANT, UNCERTAIN)
+congestion_level: str # 혼잡 단계(LOW, CROWDED, VERY_CROWDED, UNKNOWN)
+reason_codes: list[str] # 혼잡 원인(CROWD, TRAFFIC_JAM, ACCIDENT, DELAY 등)
+```
+
 
