@@ -16,7 +16,7 @@
 | ------ | ------------- | --------- |
 | POST   | `/taxi_meter` | 미터기       |
 | POST   | `/receipt`    | 영수증       |
-| POST   | /api/v1/post-analyses | 커뮤니티 게시글에서 혼잡도  추출 |
+| POST   | `/api/v1/post-analyses` | 커뮤니티 게시글에서 혼잡도  추출 |
 
 
 
