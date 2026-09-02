@@ -103,7 +103,7 @@
 <br />
 
 ## 트러블 슈팅
-- [1. 트러블 슈팅 제목](링크)
+- [1. 기술 스택 선정](https://github.com/100-hours-a-week/KTB4-3rd-wiki/wiki/%EA%B8%B0%EC%88%A0%EC%8A%A4%ED%83%9D-%EC%84%A0%EC%A0%95)
 
 <br />
 
