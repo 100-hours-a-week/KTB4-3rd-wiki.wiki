@@ -43,8 +43,6 @@ class ReceiptRequest(BaseModel):
 class CongestionRequest(BaseModel):
     post_id: str
     content: str
-    latitude: float
-    longitude: float
 ```
 
 ### 공통출력스키마
@@ -163,8 +161,6 @@ send_time : 날짜 or str (보낸 날짜와 시각)
 ```yaml
 post_id: str # 게시글 ID
 content: str # 게시글 내용
-latitude: float # 게시글 위치의 위도
-longitude: float # 게시글 위치의 경도
 ```
 
 #### Response
