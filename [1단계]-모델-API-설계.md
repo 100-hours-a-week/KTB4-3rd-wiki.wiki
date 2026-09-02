@@ -42,6 +42,7 @@ class ReceiptRequest(BaseModel):
 
 class CongestionRequest(BaseModel):
     post_id: str
+    title: str
     content: str
 ```
 
@@ -160,6 +161,7 @@ send_time : 날짜 or str (보낸 날짜와 시각)
 
 ```yaml
 post_id: str # 게시글 ID
+title: str # 게시글 제목
 content: str # 게시글 내용
 ```
 
