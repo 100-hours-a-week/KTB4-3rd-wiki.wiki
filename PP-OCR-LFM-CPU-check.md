@@ -1,4 +1,4 @@
-# 택시미터 PP-OCR·LFM CPU 실측 보고서
+# PP-OCR·LFM CPU 실측 보고서
 
 ## 평가 기준
 
