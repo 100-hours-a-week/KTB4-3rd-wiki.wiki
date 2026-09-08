@@ -35,40 +35,384 @@
 - **데이터 페칭:** Tanstack Query
     - 캐싱, 재시도, 무한스크롤, 서버상태관리 용이성
 - **SSR / ISR / SSG 적용 범위**
-    - 모든 페이지는 서버컴포넌트를 기본으로 사용하여 하이브리드 렌더링방식 사용
-    - 
+  - 페이지와 레이아웃은 Server Component를 기본으로 사용
+  - 사용자 인터렉션이 필요한 영역만 Client Component로 분리
+  - `/posts/[postId]`
+    - 게시글 본문: ‘use cache’ 기반 ondemand ISR
+    - 댓글 목록: SSR
+    - 댓글 인풋+전송버튼 : Client Component 사용해서 hydration
+    
 
 ## 공통 컴포넌트
 
-- BottomNav : 바텀 네비바
-    - 역할: 화면 하단에 위치하며, 선택한 메뉴 기능의 페이지로 이동시킨다.
-    - 
-- Profile : 유저 프로필 이미지
-- MyLocation : 유저의 현위치 마커
-- PostList : 게시글 리스트
-- Post : 게시글 리스트 안에 들어가는 하나의 항목 컴포넌트
-- BottomSheet : 바텀시트
-- Logo : 서비스 로고
-- RetryModal : 요청 불러오기 실패 시 재시도 제공 모달
-- LocationPermissionModal : 위치정보 허용 유도 모달
-- Badge : 뱃지 컴포넌트
-- Buttom : 버튼 공통 컴포넌트
-- BottomModal : 게시글 상세정보 확인 모달
-- Input : 공통 인풋 컴포넌트 - 댓글, 글작성에 사용
-- Toast : 토스트 컴포넌트
-- Map : 공통 지도영역 컴포넌트
-- Header : 공통 헤더 컴포넌트
-    - BackButton : 뒤로가기 버튼
-- DropDown : 드롭다운 컴포넌트
-- DatePicker : 데이트피커 컴포넌트
-- TimePicker: 타임피커 컴포넌트
-- Tooltip : 툴팁 컴포넌트
+### BottomNav : 바텀 네비바  
+  - 역할: 화면 하단에 위치하며, 선택한 메뉴 기능의 페이지로 이동시킨다.
+  - props & Interface
+```
+type BottomNavProps = {
+  className?: string; //부모에서 설정한 커스텀 스타일
+};
+```
+  - 내부 상태 & 이벤트
+    - usePathname()으로 현재 URL의 pathname을 확인한다.
+    - 메뉴 클릭 시 Link를 통해 페이지를 이동한다.
+    - pathname과 메뉴의 href를 비교하여 활성 상태를 계산한다.
+    - 비교는 prefix 방식 사용
+
+  - 사용 예시
+
+```
+import { BottomNav } from "@/shared/ui/BottomNav";
+
+export default function Layout({
+  children,
+}: {
+  children: React.ReactNode;
+}) {
+  return (
+    <>
+      <main>{children}</main>
+      <BottomNav /> // 기본 사용
+      <BottomNav className="md:hidden" /> // 추가 스타일 전달
+    </>
+  );
+}
+```
+
+- 에러 처리 / 엣지 케이스
+  - trailing slash 처리
+  - prefix 매칭으로 하위 페이지 처리
+  - 고정 네비게이션에 의한 콘텐츠 가림을 방지하기위해 safe-area 적용
+
+- 스타일링
+    - 기본 스타일은 BottomNav 내부에서 관리하고, className은 외부에서 추가 스타일을 적용할 때 사용
+
+- Storybook
+    - Default : 기본값 - 홈
+    - Home : 홈 활성화
+    - Matching : 매칭 활성화
+    - ChatRequest : 채팅·요청 활성화
+    - WithCustomClassName : 커스텀 스타일 적용
+
+### Avatar : 유저 프로필 이미지
+- 역할
+
+- props & Interface
+
+- 내부 상태 & 이벤트
+
+- 사용 예시
+
+- 스타일링
+
+- 에러 처리 / 엣지 케이스
+
+- Storybook
+
+### MyLocation : 유저의 현위치 마커
+- 역할
+
+- props & Interface
+
+- 내부 상태 & 이벤트
+
+- 사용 예시
+
+- 스타일링
+
+- 에러 처리 / 엣지 케이스
+
+- Storybook
+
+### PostList : 게시글 리스트
+- 역할
+
+- props & Interface
+
+- 내부 상태 & 이벤트
+
+- 사용 예시
+
+- 스타일링
+
+- 에러 처리 / 엣지 케이스
+
+- Storybook
+
+### Post : 게시글 리스트 안에 들어가는 하나의 항목 컴포넌트
+- 역할
+
+- props & Interface
+
+- 내부 상태 & 이벤트
+
+- 사용 예시
+
+- 스타일링
+
+- 에러 처리 / 엣지 케이스
+
+- Storybook
+
+### BottomSheet : 바텀시트
+- 역할
+
+- props & Interface
+
+- 내부 상태 & 이벤트
+
+- 사용 예시
+
+- 스타일링
+
+- 에러 처리 / 엣지 케이스
+
+- Storybook
+
+### Logo : 서비스 로고
+- 역할
+
+- props & Interface
+
+- 내부 상태 & 이벤트
+
+- 사용 예시
+
+- 스타일링
+
+- 에러 처리 / 엣지 케이스
+
+- Storybook
+
+### RetryModal : 요청 불러오기 실패 시 재시도 제공 모달
+- 역할
+
+- props & Interface
+
+- 내부 상태 & 이벤트
+
+- 사용 예시
+
+- 스타일링
+
+- 에러 처리 / 엣지 케이스
+
+- Storybook
+
+### LocationPermissionModal : 위치정보 허용 유도 모달
+- 역할
+
+- props & Interface
+
+- 내부 상태 & 이벤트
+
+- 사용 예시
+
+- 스타일링
+
+- 에러 처리 / 엣지 케이스
+
+- Storybook
+
+### Badge : 뱃지 컴포넌트
+- 역할
+
+- props & Interface
+
+- 내부 상태 & 이벤트
+
+- 사용 예시
+
+- 스타일링
+
+- 에러 처리 / 엣지 케이스
+
+- Storybook
+
+### Buttom : 버튼 공통 컴포넌트
+- 역할
+
+- props & Interface
+
+- 내부 상태 & 이벤트
+
+- 사용 예시
+
+- 스타일링
+
+- 에러 처리 / 엣지 케이스
+
+- Storybook
+
+### BottomModal : 게시글 상세정보 확인 모달
+- 역할
+
+- props & Interface
+
+- 내부 상태 & 이벤트
+
+- 사용 예시
+
+- 스타일링
+
+- 에러 처리 / 엣지 케이스
+
+- Storybook
+
+### Input : 공통 인풋 컴포넌트 - 댓글, 글작성에 사용
+- 역할
+
+- props & Interface
+
+- 내부 상태 & 이벤트
+
+- 사용 예시
+
+- 스타일링
+
+- 에러 처리 / 엣지 케이스
+
+- Storybook
+
+### Toast : 토스트 컴포넌트
+- 역할
+
+- props & Interface
+
+- 내부 상태 & 이벤트
+
+- 사용 예시
+
+- 스타일링
+
+- 에러 처리 / 엣지 케이스
+
+- Storybook
+
+### Map : 공통 지도영역 컴포넌트
+- 역할
+
+- props & Interface
+
+- 내부 상태 & 이벤트
+
+- 사용 예시
+
+- 스타일링
+
+- 에러 처리 / 엣지 케이스
+
+- Storybook
+
+### Header : 공통 헤더 컴포넌트
+- 역할
+
+- props & Interface
+
+- 내부 상태 & 이벤트
+
+- 사용 예시
+
+- 스타일링
+
+- 에러 처리 / 엣지 케이스
+
+- Storybook
+
+### DropDown : 드롭다운 컴포넌트
+- 역할
+
+- props & Interface
+
+- 내부 상태 & 이벤트
+
+- 사용 예시
+
+- 스타일링
+
+- 에러 처리 / 엣지 케이스
+
+- Storybook
+
+### DatePicker : 데이트피커 컴포넌트
+- 역할
+
+- props & Interface
+
+- 내부 상태 & 이벤트
+
+- 사용 예시
+
+- 스타일링
+
+- 에러 처리 / 엣지 케이스
+
+- Storybook
+
+### TimePicker: 타임피커 컴포넌트
+- 역할
+
+- props & Interface
+
+- 내부 상태 & 이벤트
+
+- 사용 예시
+
+- 스타일링
+
+- 에러 처리 / 엣지 케이스
+
+- Storybook
+
+### Tooltip : 툴팁 컴포넌트
+- 역할
+
+- props & Interface
+
+- 내부 상태 & 이벤트
+
+- 사용 예시
+
+- 스타일링
+
+- 에러 처리 / 엣지 케이스
+
+- Storybook
+
 - 
 
 ## 도메인 공유 컴포넌트
 
-- AccompanyPin : 동행 모집 핀
-- CommunityPin : 커뮤니티 핀
+### AccompanyPin : 동행 모집 핀
+- 역할
+
+- props & Interface
+
+- 내부 상태 & 이벤트
+
+- 사용 예시
+
+- 스타일링
+
+- 에러 처리 / 엣지 케이스
+
+- Storybook
+
+### CommunityPin : 커뮤니티 핀
+- 역할
+
+- props & Interface
+
+- 내부 상태 & 이벤트
+
+- 사용 예시
+
+- 스타일링
+
+- 에러 처리 / 엣지 케이스
+
+- Storybook
+
 - 
 - 
 
