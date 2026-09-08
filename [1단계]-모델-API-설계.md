@@ -6,6 +6,7 @@
 - [2. API 입/출력 명세](#2-api-입출력-명세)
 - [3. API 역할 및 연동 관계](#3-api-역할-및-연동-관계)
 - [4. API 호출 및 응답 예시](#4-api-호출-및-응답-예시)
+- [5. 연동 흐름](#5-연동-흐름)
 
 ---
 
@@ -16,8 +17,7 @@
 | ------ | ------------- | --------- |
 | POST   | `/taxi_meter` | 미터기       |
 | POST   | `/receipt`    | 영수증       |
-| POST   | `/congestion_extract`   | 게시글에서 혼잡도 분석, 혼잡 원인 추출 |
-| POST   | `/congestion_summary`   | 위치별 혼잡 원인 요약 생성 |
+| POST   | `/congestion_batch`   | 위치별 혼잡도 분석, 혼잡 원인 요약 |
 
 
 ---
@@ -41,22 +41,34 @@ class ReceiptRequest(BaseModel):
     success : bool
 
 
-class CongestionExtractRequest(BaseModel):
-    post_id: str
-    title: str
-    content: str
+class CongestionAnalysis(BaseModel):
+    relevance: str
+    congestion_level: str
+    cause_codes: list[str]
+    cause_text: str | None
+    location_text: str | None
 
 
 class CongestionSignal(BaseModel):
-    congestion_level: str
-    cause_text: str | None
-    cause_codes: list[str]
+    signal_id: str
+    kind: str
+    author_key: str
+    created_at: str
+    parent_post_id: str | None
+    title: str | None
+    content: str | None
+    analysis: CongestionAnalysis | None
 
 
-class CongestionSummaryRequest(BaseModel):
-    location_name: str
-    overall_level: str
+class CongestionGroup(BaseModel):
+    group_id: str
+    location_name: str | None
     signals: list[CongestionSignal]
+
+
+class CongestionBatchRequest(BaseModel):
+    requested_at: str
+    groups: list[CongestionGroup]
 ```
 
 ### 공통출력스키마
@@ -74,18 +86,25 @@ class ReceiptResponse(BaseModel):
     success : bool
 
 
-class CongestionExtractResponse(BaseModel):
-    relevance: str
-    congestion_level: str
-    cause_codes: list[str]
-    cause_text: str | None
-    location_text: str | None
-    confidence: float
+class CongestionAnalysisResult(BaseModel):
+    signal_id: str
+    analysis: CongestionAnalysis | None
 
 
-class CongestionSummaryResponse(BaseModel):
-    summary: str
+class CongestionGroupResult(BaseModel):
+    group_id: str
+    overall_level: str
     is_conflicted: bool
+    report_count: int
+    evidence_signal_ids: list[str]
+    last_reported_at: str | None
+    summary: str | None
+    summary_status: str
+
+
+class CongestionBatchResponse(BaseModel):
+    groups: list[CongestionGroupResult]
+    analyses: list[CongestionAnalysisResult]
 ```
 
 ---
@@ -116,26 +135,18 @@ class CongestionSummaryResponse(BaseModel):
 
 
 
-### 3. 혼잡 신호 추출 (`/congestion_extract`)
+### 3. 혼잡도 분석 (`/congestion_batch`)
 
-- **주요 기능**: 커뮤니티 게시글 1건을 분석해 혼잡 신호를 추출한다.
-- **핵심 역할**: 
-  - 게시글이 혼잡과 관련 있는지 판단, 혼잡 단계, 혼잡 원인, 제목이나 본문 내 상세 위치 표현을 추출하는 역할. 
+- **주요 기능**: 위치별로 모은 게시글·댓글을 분석해 혼잡 등급과 원인 요약을 만든다.
+- **핵심 역할**:
+  - 게시글 1건 또는 댓글 1건을 **신호**로 다룬다. 원문이 온 신호만 새로 분석하고, 분석 결과가 온 신호는 그대로 재사용하는 역할
+  - 위치 묶음마다 등급을 정하는 역할. 관련 있는 신호 중 작성자별 최신 1건을 고르고, 그중 `LOW`·`MEDIUM`·`HIGH`로 판정된 것을 **단계 제보**라 한다.
+  - 단계 제보가 0건이면 `UNKNOWN`, 1건이면 그 단계다. 2건 이상이면 최다 단계가 2/3 이상일 때 그 단계, 미달이면 최신 단계를 쓰고 상충으로 표시한다. `LOW`와 `HIGH`가 함께 있으면 항상 상충이다.
   - 과거 회상·미래 예상·질문 글은 혼잡 단계를 `UNKNOWN`으로 판정한다. (예시: 과거 회상("아까 막혔었는데"), 미래 예상("주말엔 막힐 듯"), 단순 질문("지금 많이 막히나요?")) 
-  -위치별 점수 집계와 핀 표시 판단은 Spring이 담당한다.
+  - 위치 그룹화, 분석 결과 보관, 결과 저장과 만료 처리는 Spring이 담당한다.
 - **연동**:
-  - 입력: `post_id`, `title`, `content` (게시글 저장 후 Spring이 비동기 호출)
-  - 출력: `relevance`, `congestion_level`, `cause_codes`, `cause_text`, `location_text`, `confidence`
-
-
-
-### 4. 혼잡 원인 요약 (`/congestion_summary`) — MVP (혼잡 신호 추출) 구현 후
-
-- **주요 기능**: 같은 위치의 추출된 혼잡 신호들을 모아 대표 원인 요약 문장을 생성한다.
-- **핵심 역할**: 혼잡도 핀 클릭 시 말풍선에 표시할 요약 텍스트 1문장을 생성하는 역할. 신호 간 내용이 상충하면 `is_conflicted`로 표시한다. 게시글 원문이 아닌 `/congestion_extract`가 추출한 신호만 입력받는다 (작성자 정보 비노출). 최근성·댓글 수 기반 가중치 계산과 중요도순 정렬은 Spring이 수행해 전달하며, 요약 결과의 캐시와 40자 초과 말줄임 처리도 Spring이 담당한다.
-- **연동**:
-  - 입력: `location_name`, `overall_level`, `signals` (핀 클릭 시 캐시에 요약이 없으면 Spring이 호출)
-  - 출력: `summary`, `is_conflicted`
+  - 입력: `requested_at`, `groups` (Spring이 60초마다 최근 20분 신호를 위치별로 묶어 호출)
+  - 출력: `groups`, `analyses`
 
 
 ---
@@ -193,26 +204,61 @@ send_time : 날짜 or str (보낸 날짜와 시각)
 
 
 
-### `/congestion_extract` — POST
+### `/congestion_batch` — POST
 
 #### Request
 
 ```yaml
-post_id: str # 게시글 ID
-title: str # 게시글 제목
-content: str # 게시글 내용 (최대 500자)
+requested_at: str # 요청 기준 시각. 조회와 집계 모두 이 값으로 20분을 계산 (ISO 8601)
+groups: list # 위치별 신호 목록
+  - group_id: str # Spring이 정한 위치 묶음 ID
+    location_name: str | None # 표시·요약용 위치명 (없으면 null)
+    signals: list # 이 위치의 최근 20분 신호 목록
+      - signal_id: str # 게시글은 post-{게시글 ID}, 댓글은 cmt-{댓글 ID}
+        kind: str # 신호 종류 (POST, COMMENT)
+        author_key: str # 작성자 구분용 익명 키 — Spring이 요청마다 a1, a2로 매겨 보냄
+        created_at: str # 최초 작성 시각 (수정 시각으로 바꾸지 않음)
+        parent_post_id: str | None # 댓글이면 부모 게시글 ID, 게시글이면 null
+        title: str | None # 게시글 제목, 댓글이면 null
+        content: str | None # 새로 분석할 원문 (최대 500자)
+        analysis: object | None # 이미 분석해둔 결과 (CongestionAnalysis)
 ```
 
+> **`content`와 `analysis`는 둘 중 하나만 채운다** — 같은 글을 매 주기 다시 분석하지 않기 위해서
+>
+> 새 신호는 `content`에 원문을, 이미 분석한 신호는 `analysis`에 저장해둔 결과를 넣는다. 신호는 수정되지 않는 한 내용이 바뀌지 않으므로 한 번만 분석하면 된다.
+
 #### Response
+
+```yaml
+groups: list # 요청의 묶음마다 결과 1개
+  - group_id: str # 요청의 묶음 ID
+    overall_level: str # 위치의 혼잡 단계 (LOW, MEDIUM, HIGH, UNKNOWN)
+    is_conflicted: bool # 제보 간 상충 여부 (true면 "제보 내용이 일치하지 않음" 표시)
+    report_count: int # 등급 계산에 사용한 단계 제보 수
+    evidence_signal_ids: list[str] # 등급·요약에 사용한 신호 ID (작성 시각 최신순)
+    last_reported_at: str | None # 그중 가장 최근 작성 시각 (없으면 null)
+    summary: str | None # 혼잡 원인 요약 문장 — 40자 이내로 생성, 초과 시 Spring이 말줄임
+    summary_status: str # 요약 상태 (READY, NO_CAUSE, FAILED)
+analyses: list # 이번에 새로 분석한 신호만 — Spring이 저장해두고 다음 요청에 재사용
+  - signal_id: str # 요청의 신호 ID (배열 순서가 아니라 이 값으로 연결)
+    analysis: object | None # 분석 결과, 실패 시 null
+```
+
+> **만료 처리는 Spring이 한다** — 모델 서버는 만료 시각을 반환하지 않는다
+>
+> `last_reported_at + 20분`이 지난 결과와 `overall_level=UNKNOWN`인 결과는 지도 조회에서 제외한다.
+
+`CongestionAnalysis`는 요청의 `analysis`와 응답의 `analyses[].analysis`에서 같은 형식을 쓴다.
 
 ```yaml
 relevance: str # 혼잡 관련 여부 (RELEVANT, IRRELEVANT, UNCERTAIN)
 congestion_level: str # 작성 시점 현재의 혼잡 단계 (LOW, MEDIUM, HIGH, UNKNOWN)
 cause_codes: list[str] # 혼잡 원인 코드 — 판정·집계·평가용 (CROWD, TRAFFIC_JAM, LONG_QUEUE, BOARDING_FAILURE, ACCIDENT, DELAY, SERVICE_DISRUPTION)
-cause_text: str | None # 혼잡 원인 한 구절 — 요약 문장 재료 (예: 퇴근 시간대 인파. 없으면 null), 
-location_text: str | None # 제목, 본문에서 추출한 상세 위치 표현 (없으면 null),
-confidence: float # 판정 확신도 (0.0 ~ 1.0)
+cause_text: str | None # 혼잡 원인 한 구절 — 요약 문장 재료 (예: 퇴근 시간대 인파. 없으면 null)
+location_text: str | None # 제목, 본문에서 추출한 상세 위치 표현 (없으면 null)
 ```
+
 > **`cause_codes` vs `cause_text`** — 혼잡 원인을 두 형태로 담으려 한 이유
 >
 > 예) 게시글: *"퇴근길이라 사람 진짜 많네요. 택시도 안 잡혀요"*
@@ -220,58 +266,65 @@ confidence: float # 판정 확신도 (0.0 ~ 1.0)
 > - `cause_text: "퇴근 시간대 인파"` → **요약 문장용**. 코드에 없는 구체적 이유("퇴근")를 담아, 핀 클릭 시 요약 문장("퇴근하는 분들이 많아요")의 재료가 됨
 >
 > `cause_codes`만 있으면 요약을 하기 위한 정보가 부족하고, `cause_text`만 있으면 서버가 사고·지연을 판정할 수 없어 둘 다 필요하다고 판단.
- 
 
-#### 응답 예시
+#### `summary_status` 값
 
-```json
-{
-  "relevance": "RELEVANT",
-  "congestion_level": "HIGH",
-  "cause_codes": ["LONG_QUEUE", "CROWD"],
-  "cause_text": "콘서트 종료 인파",
-  "location_text": "판교역 11번 출구",
-  "confidence": 0.86
-}
-```
+| 값 | 의미 | 화면 문구 |
+| --- | --- | --- |
+| `READY` | 요약 문장을 만들었다 | `summary` 표시 |
+| `NO_CAUSE` | 등급은 계산했으나 원인 정보가 없다 | 혼잡 사유 정보 없음 |
+| `FAILED` | 요약 생성에 실패했다 | 상세 사유를 확인할 수 없습니다 |
 
-### `/congestion_summary` — POST
+상충이면 `summary="제보 내용이 일치하지 않음"`, `summary_status=READY`를 사용한다.
 
-#### Request
+#### 오류 응답
 
-```yaml
-location_name: str # 위치 표시명 (예: 판교역)
-overall_level: str # 위치의 집계된 전체 혼잡 등급 (LOW, MEDIUM, HIGH)
-signals: list # 해당 위치의 유효 신호 목록 — Spring이 중요도(최근성·댓글 수) 내림차순으로 정렬해 전달, 첫 신호가 대표 신호
-  - congestion_level: str # 신호의 혼잡 단계 (LOW, MEDIUM, HIGH)
-    cause_text: str | None # 신호의 혼잡 원인 구절 — 요약 문장 재료
-    cause_codes: list[str] # 신호의 혼잡 원인 코드 — 상충 판정용
-```
+| HTTP | 의미 |
+| --- | --- |
+| `422` | 입력 형식이나 조건이 잘못됨 |
+| `503` | 모델 호출 실패로 결과를 만들 수 없음 |
+| `500` | 그 밖의 서버 오류 |
 
-> **정렬을 Spring이 하는 이유** — 어떤 제보를 요약의 중심에 둘지는 계산으로 정할 수 있는 문제이기 때문에 Spring에서 집계할 때 계산해서 받는 것이 맞다고 판단했다.
->
-> 예) 2분 전 제보(댓글 12개)와 8분 전 제보(댓글 0개)가 함께 있으면 앞의 것이 대표 신호가 되어야 한다.
-> 이 판단을 LLM에 맡기면 호출할 때마다 결과가 달라져 테스트할 수 없다 (사전 실험에서 LLM이 산술 규칙을 어기는 것을 확인).
-> 그래서 Spring이 가중치를 계산해 **중요도순으로 정렬한 뒤** 전달하고, 모델은 "첫 신호를 중심으로 요약"만 하면 된다.
-> 정렬 기준이 바뀌어도 Spring만 수정하면 되고, 신호가 많을 때 상위 N건만 잘라 보낼 수도 있다.
-
-#### Response
-
-```yaml
-summary: str # 대표 혼잡 원인 요약 문장 (40자 초과 시 Spring이 말줄임 처리)
-is_conflicted: bool # 신호 간 상충 여부 (true면 "제보 내용이 일치하지 않음" 표시)
-```
+일부 신호만 분석에 실패한 경우는 오류가 아니다. `200`으로 응답하고 그 신호만 `analysis: null`로 표시한다.
 
 #### 호출 예시
 
 ```json
 {
-  "location_name": "판교역",
-  "overall_level": "HIGH",
-  "signals": [
-    { "congestion_level": "HIGH", "cause_text": "콘서트 종료 인파", "cause_codes": ["LONG_QUEUE", "CROWD"] },
-    { "congestion_level": "HIGH", "cause_text": "택시가 안 잡힘", "cause_codes": ["BOARDING_FAILURE"] },
-    { "congestion_level": "MEDIUM", "cause_text": null, "cause_codes": ["CROWD"] }
+  "requested_at": "2026-09-07T08:15:00+09:00",
+  "groups": [
+    {
+      "group_id": "grid-v1:50:14092:41883",
+      "location_name": "판교역 3-1 정류장 부근",
+      "signals": [
+        {
+          "signal_id": "post-101",
+          "kind": "POST",
+          "author_key": "a1",
+          "created_at": "2026-09-07T08:02:00+09:00",
+          "parent_post_id": null,
+          "title": null,
+          "content": null,
+          "analysis": {
+            "relevance": "RELEVANT",
+            "congestion_level": "HIGH",
+            "cause_codes": ["TRAFFIC_JAM"],
+            "cause_text": "3-1 방향 차량이 안 빠짐",
+            "location_text": "판교역 3-1 정류장"
+          }
+        },
+        {
+          "signal_id": "cmt-9001",
+          "kind": "COMMENT",
+          "author_key": "a2",
+          "created_at": "2026-09-07T08:14:00+09:00",
+          "parent_post_id": "post-101",
+          "title": null,
+          "content": "이제 차가 잘 빠지네요!",
+          "analysis": null
+        }
+      ]
+    }
   ]
 }
 ```
@@ -280,8 +333,62 @@ is_conflicted: bool # 신호 간 상충 여부 (true면 "제보 내용이 일치
 
 ```json
 {
-  "summary": "콘서트 종료 인파로 택시 대기가 길어요",
-  "is_conflicted": false
+  "groups": [
+    {
+      "group_id": "grid-v1:50:14092:41883",
+      "overall_level": "LOW",
+      "is_conflicted": true,
+      "report_count": 2,
+      "evidence_signal_ids": ["cmt-9001", "post-101"],
+      "last_reported_at": "2026-09-07T08:14:00+09:00",
+      "summary": "제보 내용이 일치하지 않음",
+      "summary_status": "READY"
+    }
+  ],
+  "analyses": [
+    {
+      "signal_id": "cmt-9001",
+      "analysis": {
+        "relevance": "RELEVANT",
+        "congestion_level": "LOW",
+        "cause_codes": [],
+        "cause_text": "정체가 풀림",
+        "location_text": null
+      }
+    }
+  ]
 }
 ```
 
+원글은 차량이 빠지지 않는다는 `HIGH` 판정이고, 다른 작성자의 최신 댓글은 차가 잘 빠진다는 `LOW` 판정이다. 단계 제보 2건이 2/3 합의에 미달하므로 최신 단계인 `LOW`를 쓰고 상충을 함께 알린다. `post-101`은 이미 분석해둔 신호이므로 `analyses`에는 이번에 분석한 `cmt-9001`만 들어간다.
+
+
+---
+
+
+
+## 5. 연동 흐름
+
+```mermaid
+sequenceDiagram
+    participant FE
+    participant BE as Spring
+    participant AI as AI 서버
+
+    FE->>BE: 게시글·댓글 작성
+    BE-->>FE: 저장 완료
+    Note over BE,AI: 작성 시점에는 AI를 호출하지 않는다
+
+    loop 60초마다
+        BE->>BE: 최근 20분 신호를 위치별로 묶음
+        BE->>AI: POST /congestion_batch
+        AI->>AI: 새 신호 분석 → 위치별 등급 집계 → 요약 생성
+        AI-->>BE: groups(위치별 결과) + analyses(새 분석 결과)
+        BE->>BE: 지도 결과와 분석 결과 저장
+    end
+
+    FE->>BE: 지도 조회
+    BE-->>FE: 저장된 위치별 혼잡도
+```
+
+게시글·댓글 작성, 60초 주기 분석, 지도 조회는 서로를 기다리지 않는 별개의 흐름이다. 사용자가 글을 써도 그 자리에서 분석이 일어나지 않고, 지도를 열어도 계산이 일어나지 않는다.
