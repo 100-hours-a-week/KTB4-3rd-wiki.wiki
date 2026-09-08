@@ -141,9 +141,9 @@ class CongestionBatchResponse(BaseModel):
 - **핵심 역할**:
   - 게시글 1건 또는 댓글 1건을 **신호**로 다룬다. 원문이 온 신호만 새로 분석하고, 분석 결과가 온 신호는 그대로 재사용하는 역할
   - 위치 묶음마다 등급을 정하는 역할. 관련 있는 신호 중 작성자별 최신 1건을 고르고, 그중 `LOW`·`MEDIUM`·`HIGH`로 판정된 것을 **단계 제보**라 한다.
-  - 단계 제보가 0건이면 `UNKNOWN`, 1건이면 그 단계다. 2건 이상이면 최다 단계가 2/3 이상일 때 그 단계, 미달이면 최신 단계를 쓰고 상충으로 표시한다. `LOW`와 `HIGH`가 함께 있으면 항상 상충이다.
+  - 단계 제보가 0건이면 `UNKNOWN`, 1건이면 해당 혼잡 단계. 2건 이상이면 최다 단계가 2/3 이상일 때도 해당 혼잡 단계로 집계. 미달이면 최신 단계를 쓰고 상충으로 표시한다. `LOW`와 `HIGH`가 함께 있으면 항상 상충이다.
   - 과거 회상·미래 예상·질문 글은 혼잡 단계를 `UNKNOWN`으로 판정한다. (예시: 과거 회상("아까 막혔었는데"), 미래 예상("주말엔 막힐 듯"), 단순 질문("지금 많이 막히나요?")) 
-  - 위치 그룹화, 분석 결과 보관, 결과 저장과 만료 처리는 Spring이 담당한다.
+  - 위치 그룹화, 분석 결과 보관, 결과 저장과 만료 처리는 Spring이 담당.
 - **연동**:
   - 입력: `requested_at`, `groups` (Spring이 60초마다 최근 20분 신호를 위치별로 묶어 호출)
   - 출력: `groups`, `analyses`
@@ -217,10 +217,10 @@ groups: list # 위치별 신호 목록
       - signal_id: str # 게시글은 post-{게시글 ID}, 댓글은 cmt-{댓글 ID}
         kind: str # 신호 종류 (POST, COMMENT)
         author_key: str # 작성자 구분용 익명 키 — Spring이 요청마다 a1, a2로 매겨 보냄
-        created_at: str # 최초 작성 시각 (수정 시각으로 바꾸지 않음)
+        created_at: str # 해당 글 최초 작성 시각
         parent_post_id: str | None # 댓글이면 부모 게시글 ID, 게시글이면 null
         title: str | None # 게시글 제목, 댓글이면 null
-        content: str | None # 새로 분석할 원문 (최대 500자)
+        content: str | None # 새로 분석할 원문 (게시글과 댓글 모두 최대 500자)
         analysis: object | None # 이미 분석해둔 결과 (CongestionAnalysis)
 ```
 
