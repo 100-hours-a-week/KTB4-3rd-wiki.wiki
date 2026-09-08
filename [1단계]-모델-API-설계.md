@@ -141,7 +141,7 @@ class CongestionBatchResponse(BaseModel):
 - **핵심 역할**:
   - 게시글 1건 또는 댓글 1건을 **신호**로 다룬다. 원문이 온 신호만 새로 분석하고, 분석 결과가 온 신호는 그대로 재사용하는 역할
   - 위치 묶음마다 등급을 정하는 역할. 관련 있는 신호 중 작성자별 최신 1건을 고르고, 그중 `LOW`·`MEDIUM`·`HIGH`로 판정된 것을 **단계 제보**라 한다.
-  - 단계 제보가 0건이면 `UNKNOWN`, 1건이면 해당 혼잡 단계. 2건 이상이면 최다 단계가 2/3 이상일 때도 해당 혼잡 단계로 집계. 미달이면 최신 단계를 쓰고 상충으로 표시한다. `LOW`와 `HIGH`가 함께 있으면 항상 상충이다.
+  - 단계 제보가 0건이면 `UNKNOWN`, 1건이면 해당 혼잡 단계. 2건 이상이면 최다 단계가 2/3 이상일 때도 해당 혼잡 단계로 집계. 미달이면 최신 단계를 쓰지만 `is_conflicted`가 `true`가 된다. 
   - 과거 회상·미래 예상·질문 글은 혼잡 단계를 `UNKNOWN`으로 판정한다. (예시: 과거 회상("아까 막혔었는데"), 미래 예상("주말엔 막힐 듯"), 단순 질문("지금 많이 막히나요?")) 
   - 위치 그룹화, 분석 결과 보관, 결과 저장과 만료 처리는 Spring이 담당.
 - **연동**:
@@ -234,7 +234,7 @@ groups: list # 위치별 신호 목록
 groups: list # 요청의 묶음마다 결과 1개
   - group_id: str # 요청의 묶음 ID
     overall_level: str # 위치의 혼잡 단계 (LOW, MEDIUM, HIGH, UNKNOWN)
-    is_conflicted: bool # 제보 간 상충 여부 (true면 "제보 내용이 일치하지 않음" 표시)
+    is_conflicted: bool # 제보 간 데이터 일치 여부 (true면 "제보 내용이 일치하지 않음" 표시)
     report_count: int # 등급 계산에 사용한 단계 제보 수
     evidence_signal_ids: list[str] # 등급·요약에 사용한 신호 ID (작성 시각 최신순)
     last_reported_at: str | None # 그중 가장 최근 작성 시각 (없으면 null)
@@ -275,7 +275,7 @@ location_text: str | None # 제목, 본문에서 추출한 상세 위치 표현 
 | `NO_CAUSE` | 등급은 계산했으나 원인 정보가 없다 | 혼잡 사유 정보 없음 |
 | `FAILED` | 요약 생성에 실패했다 | 상세 사유를 확인할 수 없습니다 |
 
-상충이면 `summary="제보 내용이 일치하지 않음"`, `summary_status=READY`를 사용한다.
+제보간에 내용이 상충이면 `summary="제보 내용이 일치하지 않음"`, `summary_status=READY`를 사용한다.
 
 #### 오류 응답
 
@@ -373,22 +373,31 @@ location_text: str | None # 제목, 본문에서 추출한 상세 위치 표현 
 sequenceDiagram
     participant FE
     participant BE as Spring
+    participant DB as Spring DB
     participant AI as AI 서버
+    participant LLM
 
     FE->>BE: 게시글·댓글 작성
+    BE->>DB: 게시글·댓글 저장
     BE-->>FE: 저장 완료
     Note over BE,AI: 작성 시점에는 AI를 호출하지 않는다
 
     loop 60초마다
-        BE->>BE: 최근 20분 신호를 위치별로 묶음
+        BE->>DB: 최근 20분 신호 조회 (기존 분석 결과 포함)
+        DB-->>BE: 신호 목록
         BE->>AI: POST /congestion_batch
-        AI->>AI: 새 신호 분석 → 위치별 등급 집계 → 요약 생성
-        AI-->>BE: groups(위치별 결과) + analyses(새 분석 결과)
-        BE->>BE: 지도 결과와 분석 결과 저장
+        AI->>AI: 분석 결과가 없는 신호만 선별·전처리
+        AI->>LLM: 신규 신호 일괄 분석 요청
+        LLM-->>AI: 신호별 혼잡 단계·원인
+        AI->>AI: 위치별 등급 집계 → 요약 생성
+        AI-->>BE: groups(위치별 결과) + analyses(신규 분석 결과)
+        BE->>DB: 위치별 혼잡도·신호 분석 결과 저장
     end
 
     FE->>BE: 지도 조회
-    BE-->>FE: 저장된 위치별 혼잡도
+    BE->>DB: 위치별 혼잡도 조회
+    DB-->>BE: 저장된 결과
+    BE-->>FE: 위치별 혼잡도
 ```
 
 게시글·댓글 작성, 60초 주기 분석, 지도 조회는 서로를 기다리지 않는 별개의 흐름이다. 사용자가 글을 써도 그 자리에서 분석이 일어나지 않고, 지도를 열어도 계산이 일어나지 않는다.
