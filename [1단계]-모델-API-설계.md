@@ -24,22 +24,28 @@
 
 ## 2. API 입/출력 명세
 
-### 공통입력스키마
+### 미터기 입력스키마
 
 ```python
 from pydantic import BaseModel
-
-
 class TaxiMeterRequest(BaseModel):
-    image_URL: str
-    ride_channel_id: str
+    image_URL: str # 미터기 사진 URL
+    ride_channel_id: str # 동승 채널 ID
 
+```
 
+### 영수증 입력스키마
+```python
+from pydantic import BaseModel
 class ReceiptRequest(BaseModel):
-    ride_channel_id: str
-    image_URL: str
-    success : bool
+    ride_channel_id: str # 동승 채널 ID
+    image_URL: str # 영수증 사진 URL
 
+```
+
+### 혼잡도 입력스키마
+```python
+from pydantic import BaseModel
 
 class CongestionAnalysis(BaseModel):
     relevance: str
@@ -71,20 +77,28 @@ class CongestionBatchRequest(BaseModel):
     groups: list[CongestionGroup]
 ```
 
-### 공통출력스키마
+### 미터기 출력스키마
+```python
+from pydantic import BaseModel
+class TaxiMeterResponse(BaseModel):
+    cost: int # 택시 금액
+    success : bool # 성공 여부
+```
+
+### 영수증 출력스키마
+```python
+from pydantic import BaseModel
+class ReceiptResponse(BaseModel):
+    amount_cost: int # 송금 금액
+    transfer_info: str # 이체완료
+    sender_name: str # 보낸사람 명
+    send_time: str # 보낸 날짜와 시각
+    success : bool # 성공 여부
+```
+### 혼잡도 출력스키마
 
 ```python
-class TaxiMeterResponse(BaseModel):
-    cost: int
-
-
-class ReceiptResponse(BaseModel):
-    amount_cost: int
-    transfer_info: str
-    sender_name: str
-    send_time: str
-    success : bool
-
+from pydantic import BaseModel
 
 class CongestionAnalysisResult(BaseModel):
     signal_id: str
@@ -111,7 +125,7 @@ class CongestionBatchResponse(BaseModel):
 
 
 
-## 3. API 역할 및 연동 관계
+## 3. API 역할및 입출력 명세
 
 
 
@@ -119,9 +133,9 @@ class CongestionBatchResponse(BaseModel):
 
 - **주요 기능**: 미터기 사진에서 택시 금액을 추출한다. 
 - **핵심 역할**: 미터기 사진에서 택시 금액을 추출하는 역할 
-- **연동**:
+- **입출력**:
   - 입력: `image_URL`, `ride_channel_id`
-  - 출력: `cost`
+  - 출력: `cost`, `success`
 
 
 
@@ -129,9 +143,9 @@ class CongestionBatchResponse(BaseModel):
 
 - **주요 기능**: 영수증 사진에서 영수증 정보를 추출한다. 
 - **핵심 역할**: 영수증 사진에서 송금 금액, 이체 완료 정보, 보낸사람 명, 보낸 날짜와 시각을 추출하는 역할 
-- **연동**:
+- **입출력**:
   - 입력: `ride_channel_id`, `image_URL`
-  - 출력: `amount_cost`, `transfer_info`, `sender_name`, `send_time`
+  - 출력: `amount_cost`, `transfer_info`, `sender_name`, `send_time`, `success`
 
 
 
@@ -144,7 +158,7 @@ class CongestionBatchResponse(BaseModel):
   - 단계 제보가 0건이면 `UNKNOWN`, 1건이면 해당 혼잡 단계로 표시. 2건 이상이면 최다 단계가 2/3 이상일 때도 해당 혼잡 단계로 집계. 미달이면 최신 단계를 쓰지만 `is_conflicted`가 `true`가 된다. 
   - 과거 회상·미래 예상·질문 글은 혼잡 단계를 `UNKNOWN`으로 판정한다. (예시: 과거 회상("아까 막혔었는데"), 미래 예상("주말엔 막힐 듯"), 단순 질문("지금 많이 막히나요?")) 
   - 위치 그룹화, 분석 결과 보관, 결과 저장과 만료 처리는 Spring이 담당.
-- **연동**:
+- **입출력**:
   - 입력: `requested_at`, `groups` (Spring이 60초마다 최근 20분 신호를 위치별로 묶어 호출)
   - 출력: `groups`, `analyses`
 
@@ -163,18 +177,23 @@ class CongestionBatchResponse(BaseModel):
 
 #### Request
 
-```
-image_URL : str (미터기 사진 URL)
-ride_channel_id : str (동승 채널 ID)
+``` json
+{
+  "image_URL": "https://example.com/image.jpg",
+  "ride_channel_id": "1234567890"
+}
+
 ```
 
 
 
 #### Response
 
-```
-success : bool (성공 여부)
-cost : int (택시 금액)
+``` json
+{
+  "success": true,
+  "cost": 10000
+}
 ```
 
 
@@ -185,21 +204,29 @@ cost : int (택시 금액)
 
 #### Request
 
+``` json
+{
+  "image_URL": "https://example.com/image.jpg",
+  "ride_channel_id": "1234567890"
+}
 ```
-ride_channel_id : str (동승 채널 ID)
-image_URL : str (영수증 사진 URL)
+
 ```
 
 
 
 #### Response
 
-```
-success : bool (성공 여부)
-amount_cost : int (송금 금액)
-transfer_info : str (이체완료)
-sender_name : str (보낸사람 명)
-send_time : 날짜 or str (보낸 날짜와 시각)
+``` json
+
+{
+  "success": true,
+  "amount_cost": 10000,
+  "transfer_info": "이체완료",
+  "sender_name": "카테부",
+  "send_time": "2026-09-07T08:15:00+09:00"
+}
+
 ```
 
 
