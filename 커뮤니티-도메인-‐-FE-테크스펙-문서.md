@@ -49,7 +49,7 @@
   - **사용 컴포넌트** : 
     - BottomNav (바텀네비바)
     - CommunityViewTabs (커뮤니티/혼잡도 전환 탭)
-    - MAP (지도영역)
+    - Map (지도영역)
     - Logo ( 로고 )
     - Avatar (유저 프로필이미지)
     - Menu (프로필 클릭 시 나오는 메뉴)
