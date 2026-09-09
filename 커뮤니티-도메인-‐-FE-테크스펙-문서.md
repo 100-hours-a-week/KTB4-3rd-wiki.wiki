@@ -41,7 +41,158 @@
     - 게시글 본문: ‘use cache’ 기반 ondemand ISR
     - 댓글 목록: SSR
     - 댓글 인풋+전송버튼 : Client Component 사용해서 hydration
-    
+
+## 주요 페이지
+
+- `/` : 홈화면
+  - **주요 기능 **: 주변 핀 게시글 조회, 지도 이동
+  - **사용 컴포넌트** : 
+    - BottomNav (바텀네비바)
+    - CommunityViewTabs (커뮤니티/혼잡도 전환 탭)
+    - MAP (지도영역)
+    - Logo ( 로고 )
+    - Avatar (유저 프로필이미지)
+    - Menu (프로필 클릭 시 나오는 메뉴)
+
+    - MyLocationMarker (유저 현위치 마커)
+    - MyLocationButton (유저 현위치로 이동시키는 버튼)
+
+    - AccompanyPin (동행 모집 핀)
+    - CommunityPin (커뮤니티 핀)
+
+    - CreatePostFloatingButton (게시글 작성 플로팅 버튼)
+
+    - BottomSheet (바텀시트)
+    - Text (텍스트 공통 컴포넌트)
+
+    - PostList (게시글 리스트)
+      - PostItem (게시글 리스트 안에 들어가는 하나의 게시글 항목)
+        - TagGroup (텍스트 태그를 수평으로 나열해 속성을 보여주는 컴포넌트)
+      - DataLoadError (데이터 페칭 실패시 나오는 에러 상태 컴포넌트)
+        - RetryIcon (재시도 아이콘)
+      - PostListSkeleton (로딩 스켈레톤 ui)
+        - Skeleton (스켈레톤 공통 컴포넌트)
+
+    - PostDetailModal (화면 하단에 위치하는 상세정보 확인 모달)
+
+      - AccompanyDetailContent (동행모집 게시글 상세정보)
+        - Button (버튼 공통 컴포넌트)
+        - Avatar (유저 프로필이미지)
+        - Badge (뱃지 공통 컴포넌트)
+        - Text (텍스트 공통 컴포넌트)
+        - DataLoadError (데이터 페칭 실패시 나오는 에러 상태 컴포넌트)
+          - RetryIcon (재시도 아이콘)
+        - AccompanyDetailSkeleton (로딩 스켈레톤 Ui)
+          - Skeleton (스켈레톤 공통 컴포넌트)
+
+      - CommunityDetailContent (커뮤니티 게시글 상세정보)
+        - CommentList (댓글리스트)
+          - CommentItem (댓글 리스트 안에 들어가있는 하나의 댓글 항목)
+            - Avatar (유저 프로필이미지)
+          - DataLoadError (데이터 페칭 실패시 나오는 에러 상태 컴포넌트)
+            - RetryIcon (재시도 아이콘)
+        - CommentForm (댓글 입력 폼)
+          - CommentInput (댓글 입력 인풋)
+          - CommentSubmitButton (댓글 전송 버튼)
+        - CommunityDetailSkeleton (로딩 스켈레톤 Ui)
+          - Skeleton (스켈레톤 공통 컴포넌트)
+               
+    - RetryModal ( 위치/핀 데이터 조회 재시도 모달)
+    - LocationPermissionModal (위치정보 허용 유도 모달)
+    - Toast (토스트 컴포넌트)
+
+  - **데이터 로딩 시점**
+    - 페이지 진입 시 유저 위치데이터 -> GET /map-pins, GET /nearby-posts 순서로 로딩
+    - 유저 위치데이터와 백엔드 api 호출은 순서대로 호출
+    - 백엔드 api들은 병렬로 호출
+
+  - **라우팅** :
+    - 게시글 추가 버튼 클릭 시 -> /posts/write/location
+    - 혼잡도 탭 클릭 시 -> /congestion
+    - 게시글 목록 바텀시트 확장 버튼 클릭 시 -> /posts
+    - 게시글 상세 모달 확장 버튼 클릭 시 -> /posts/[postId]
+
+
+- `/posts` : 게시글 목록 화면
+  - **주요 기능**: 게시글 목록 조회, 게시글 상세 이동
+  - **사용 컴포넌트**:
+    - Header (헤더 공통 컴포넌트)
+      - BackButton (뒤로가기 버튼)
+    - BottomNav (바텀네비바)
+    - Text (텍스트 공통 컴포넌트)
+    - PostList (게시글 리스트)
+      - PostItem (게시글 리스트 안에 들어가는 하나의 게시글 항목)
+        - Avatar (유저 프로필 이미지)
+        - TagGroup (텍스트 태그를 수평으로 나열해 속성을 보여주는 컴포넌트)
+      - DataLoadError (데이터 페칭 실패시 나오는 에러 상태 컴포넌트)
+        - RetryIcon (재시도 아이콘)
+      - PostListSkeleton (로딩 스켈레톤 ui)
+        - Skeleton (스켈레톤 공통 컴포넌트)
+
+  - **데이터 로딩 시점**
+   - api : GET /nearby-posts
+   - 홈화면에서 캐싱된 데이터가 있는경우: 해당 데이터 즉시 표시 후 백그라운드 refetch
+   - 캐싱된 데이터가 없는 경우: 페이지 진입 시 호출
+
+  - **라우팅**:
+   - 게시글 아이템 클릭 시 -> /posts/[postId] 이동
+   - 뒤로가기 버튼 클릭 시 -> /
+  
+- `/posts/[postId]`: 게시글 상세 화면
+  - **주요 기능**: 게시글 상세 조회, 동행모집-> 채팅방 참여 / 커뮤니티 -> 댓글등록
+  - **사용 컴포넌트**:
+    - Header (헤더 공통 컴포넌트)
+      - BackButton (뒤로가기 버튼)
+    - BottomNav (바텀네비바)
+
+    - AccompanyDetailContent (동행모집 게시글 상세정보)
+      - Button (버튼 공통 컴포넌트)
+      - Avatar (유저 프로필이미지)
+      - Badge (뱃지 공통 컴포넌트)
+      - Text (텍스트 공통 컴포넌트)
+      - DataLoadError (데이터 페칭 실패시 나오는 에러 상태 컴포넌트)
+        - RetryIcon (재시도 아이콘)
+        - AccompanyDetailSkeleton (로딩 스켈레톤 Ui)
+        - Skeleton (스켈레톤 공통 컴포넌트)
+
+    - CommunityDetailContent (커뮤니티 게시글 상세정보)
+      - CommentList (댓글리스트)
+        - CommentItem (댓글 리스트 안에 들어가있는 하나의 댓글 항목)
+          - Avatar (유저 프로필이미지)
+        - DataLoadError (데이터 페칭 실패시 나오는 에러 상태 컴포넌트)
+          - RetryIcon (재시도 아이콘)
+      - CommentForm (댓글 입력 폼)
+        - CommentInput (댓글 입력 인풋)
+        - CommentSubmitButton (댓글 전송 버튼)
+      - CommunityDetailSkeleton (로딩 스켈레톤 Ui)
+        - Skeleton (스켈레톤 공통 컴포넌트)
+
+  - **데이터 로딩 시점**
+  - **라우팅**:
+
+- `/posts/write/location` : 게시글 등록 - 위치선택 화면
+  - 주요 기능: 지도 드래그로 위치 선택, 위치 검색, 선택한 위치 확인
+  - 사용 컴포넌트:
+  - 데이터 로딩 시점
+  - 라우팅:
+
+- `/posts/write/type` : 게시글 등록 - 게시글 타입 선택 화면
+  - 주요 기능: 게시글 타입 선택
+  - 사용 컴포넌트:
+  - 데이터 로딩 시점
+  - 라우팅:
+
+- `/posts/write?type=accompany` : 게시글 등록 - 동행모집 게시글 작성 화면
+  - 주요 기능: 동행 모집 게시글 작성
+  - 사용 컴포넌트:
+  - 데이터 로딩 시점
+  - 라우팅:
+
+- `/posts/write?type=community` : 게시글 등록 - 커뮤니티 게시글 작성 화면  
+  - 주요 기능: 커뮤니티 게시글 작성
+  - 사용 컴포넌트:
+  - 데이터 로딩 시점
+  - 라우팅:  
 
 ## 공통 컴포넌트
 
@@ -99,6 +250,7 @@ export default function Layout({
   - 유저가 등록한 카카오톡 또는 서비스 프로필 이미지를 보여준다.
 
 - props & Interface
+  - 
 
 - 내부 상태 & 이벤트
 
@@ -417,15 +569,7 @@ export default function Layout({
 - 
 - 
 
-## 주요 페이지
 
-- `/` : 홈화면
-- `/posts/` : 게시글 목록 화면
-- `/posts/[postId]`: 게시글 상세 화면
-- `/posts/write/location` : 게시글 등록 - 위치선택 화면
-- `/posts/write/type` : 게시글 등록 - 게시글 타입 선택 화면
-- `/posts/write?type=accompany` : 게시글 등록 - 동행모집 게시글 작성 화면
-- `/posts/write?type=community` : 게시글 등록 - 커뮤니티 게시글 작성 화면
 
 ## 상태 관리 전략
 
