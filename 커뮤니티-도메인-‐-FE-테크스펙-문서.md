@@ -283,7 +283,7 @@ type BottomNavProps = {
 
   - 사용 예시
 
-```
+```ts
 import { BottomNav } from "@/shared/ui/BottomNav";
 
 export default function Layout({
@@ -322,7 +322,7 @@ export default function Layout({
 
 - props & Interface
 
-```
+```ts
 type AvatarSize = 'sm' | 'md' | 'lg';
 
 interface AvatarProps {
@@ -336,14 +336,14 @@ interface AvatarProps {
 
 - 내부 상태 & 이벤트
 
-  - 이미지 로드 실패 여부를 내부 상태로 관리한다.
-  - src가 없거나 이미지 로드에 실패하면 기본 프로필 이미지를 표시한다.
-  - 이미지 로드 실패 시 onError 이벤트를 통해 대체 이미지로 전환한다.
+  - Base UI Avatar.Image의 onLoadingStatusChange를 이용해 idle | loading | loaded | error 상태를 관리한다.
+  - src가 없거나 이미지 로드 상태가 error이면 Avatar.Fallback을 표시한다.
+  - onError를 별도로 전달받지 않아도 Base UI의 이미지 로드 실패 상태를 fallback 전환에 사용한다. 
   - Avatar는 프로필 이미지 표시만 담당하며, 클릭 이벤트나 유저 정보 조회는 상위 컴포넌트에서 처리한다.
 
 - 사용 예시
 
-```
+```ts
 <Avatar
   src={user.profileImageUrl}
   alt={`${user.nickname}님의 프로필 이미지`}
@@ -358,7 +358,7 @@ interface AvatarProps {
     - md: 게시글 및 기본 프로필용 
     - lg: 게시글 상세 및 프로필 강조 영역용
   - 이미지가 없는 경우 기본 배경색과 기본 프로필 아이콘을 표시한다.
-  - 이미지 로딩 중 레이아웃이 변경되지 않도록 고정된 너비와 높이를 사용한다.
+  - 로딩 중에도 컨테이너 크기를 유지해 layout shift를 방지한다.
 
 - 에러 처리 / 엣지 케이스
   - src가 null, undefined 또는 빈 문자열인 경우 기본 프로필 이미지를 표시한다.
@@ -380,54 +380,200 @@ interface AvatarProps {
 
 - props & Interface
 
+```ts
+interface LocationPosition {
+  latitude: number;
+  longitude: number;
+}
+
+interface MyLocationMarkerProps {
+  position: LocationPosition | null;
+  accuracy?: number | null;
+  visible?: boolean;
+  className?: string;
+}
+```
+
 - 내부 상태 & 이벤트
+  - 내부 React 상태는 두지 않는다. position 변경을 지도 SDK marker 인스턴스에 반영한다.
+  - position이 변경되면 marker 위치를 갱신한다.
+  - position이 null이거나 visible이 false이면 marker를 표시하지 않는다.
+  - SDK 인스턴스 생성·갱신·해제는 Map 또는 지도 adapter가 담당한다.
 
 - 사용 예시
 
+```ts
+<MyLocationMarker
+  position={location.position}
+  accuracy={location.accuracy}
+/>
+```
+
 - 스타일링
+  - 사용자 위치는 게시글 핀과 구별되는 색상과 정확도 원을 사용한다.
+  - 지도 축척에 따라 정확도 원의 실제 반경을 유지한다.
 
 - 에러 처리 / 엣지 케이스
+  - 위도는 -90..90, 경도는 -180..180 범위의 유한한 숫자만 허용한다.
+  - 유효하지 않은 좌표는 렌더링하지 않고 상위 상태에 기록할 수 있는 warning만 남긴다.
+  - 위치 권한 거부·위치 조회 실패는 이 컴포넌트에서 처리하지 않는다.
 
 - Storybook
+  - 정상 좌표
+  - position={null}
+  - visible={false}
+  - 정확도 원이 있는 상태
 
 ### MyLocationButton : 유저 현위치로 이동시키는 버튼
 - 역할
+  - 사용자의 현재 위치가 보이는 지점으로 지도를 이동시키도록 상위 컴포넌트에 요청한다.
+  - Base UI Button을 사용한다.
+  - 브라우저 위치 API 호출과 권한 요청은 onLocate를 구현하는 상위 훅 또는 컨테이너가 담당한다.
 
 - props & Interface
 
+```ts
+export interface MyLocationButtonProps {
+  onLocate: () => void | Promise<void>;
+  status?: AsyncStatus;
+  disabled?: boolean;
+  className?: string;
+  'aria-label'?: string;
+}
+```
+
 - 내부 상태 & 이벤트
+  - 클릭 시 onLocate를 한 번 호출한다.
+  - loading 중에는 중복 클릭을 막고 버튼에 진행 상태를 표시한다.
+  - 성공 시 지도 이동은 부모가 처리한다.
 
 - 사용 예시
 
+```ts
+<MyLocationButton
+  onLocate={handleMoveToMyLocation}
+  status={location.status}
+  aria-label="내 위치로 이동"
+/>
+```
+
 - 스타일링
+  - 지도 위 floating action button으로 배치하며 지도 컨트롤과 겹치지 않도록 safe area를 고려한다.
+  - aria-label을 제공한다.
 
 - 에러 처리 / 엣지 케이스
+  - 위치 권한이 없을 때 버튼 자체가 권한 요청 오류를 직접 해석하지 않고 부모의 상태를 표시한다.
+  - loading 중 재클릭을 방지한다.
+  - 위치가 아직 없으면 버튼은 동작할 수 있지만, 실패 메시지는 Toast로 표시한다.
+  - onLocate가 throw/reject하는 경우 부모가 error 상태를 설정해야 한다.
 
 - Storybook
+  - 기본 상태
+  - 로딩 상태
 
 ### PostList : 게시글 리스트
 - 역할
+  - 게시글 목록을 렌더링한다.
+  - 각 항목은 PostItem 컴포넌트에 위임한다.
+  - 데이터 조회·페이지네이션·라우팅은 상위 컨테이너에서 처리한다.
 
 - props & Interface
+```ts
+export interface PostAuthor {
+  nickname: string;
+  profileImageUrl: string | null;
+}
+
+interface BasePostSummary {
+  id: number;
+  title: string;
+  author: PostAuthor;
+  distanceM: number;
+}
+
+export interface CompanionPostSummary extends BasePostSummary {
+  type: 'COMPANION';
+  currentCount: number;
+  capacity: number;
+  departureAt: string;
+  isExpired: boolean;
+}
+
+export interface CommunityPostSummary extends BasePostSummary {
+  type: 'COMMUNITY';
+  commentCount: number;
+  createdAt: string;
+}
+
+export type PostSummary =
+  | CompanionPostSummary
+  | CommunityPostSummary;
+
+---
+
+export interface PostListProps {
+  posts: PostSummary[];
+  status?: AsyncStatus;
+  errorMessage?: string;
+  hasNextPage?: boolean;
+  onPostSelect?: (post: PostSummary) => void;
+  onRetry?: () => void;
+  onLoadMore?: () => void;
+  className?: string;
+}
+```
 
 - 내부 상태 & 이벤트
+  - 목록 데이터는 내부에서 fetch하지 않는다.
+  - status가 loading이면 skeleton, error이면 오류 상태, 빈 배열이면 empty state를 표시한다.
+  - onPostSelect, onRetry, onLoadMore 이벤트를 상위로 전달한다.
+   - IntersectionObserver는 목록 컨테이너 또는 상위 hook에서 관리한다.
 
 - 사용 예시
+```ts
+<PostList
+  posts={posts}
+  status={query.status}
+  hasNextPage={query.hasNextPage}
+  onPostSelect={(post) => navigate(`/posts/${post.id}`)}
+  onRetry={query.refetch}
+  onLoadMore={query.fetchNextPage}
+/>
+```
 
 - 스타일링
+  - skeleton은 실제 Post와 동일한 높이 구조를 유지한다.
+  - 목록의 제목은 aria-label 또는 상위 heading으로 제공한다.
 
 - 에러 처리 / 엣지 케이스
+  - 게시글이 없을 때 오류 상태와 구분되는 empty state를 표시한다.
+  - 중복 id가 있어도 React key 충돌이 나지 않도록 데이터 정합성을 상위에서 검증한다.
+  - hasNextPage가 false이면 load more trigger를 렌더링하지 않는다.
 
 - Storybook
+  - 게시글 1개
+  - 게시글 여러 개
+  - 로딩 skeleton
+  - 빈 목록
+  - 오류 및 재시도 상태
+  - 다음 페이지 로딩 상태
+  - 긴 제목/긴 본문 미리보기
 
-### Post : 게시글 리스트 안에 들어가는 하나의 항목 컴포넌트
+### PostItem : 게시글 리스트 안에 들어가는 하나의 항목 컴포넌트
 - 역할
+  - 게시글 목록에서 프로필이미지, 제목, 출발시간/위치, 참여자 수/댓글 수를 표시한다.
+  - 항목 선택을 이벤트로 전달한다.
+  - 게시글 상세 데이터 조회나 라우팅은 담당하지 않는다.
 
 - props & Interface
+```ts
+```
 
 - 내부 상태 & 이벤트
 
 - 사용 예시
+```ts
+```
 
 - 스타일링
 
@@ -600,7 +746,7 @@ interface AvatarProps {
 
 - Storybook
 
-### DropDown : 드롭다운 컴포넌트
+### Dropdown : 드롭다운 컴포넌트
 - 역할
 
 - props & Interface
