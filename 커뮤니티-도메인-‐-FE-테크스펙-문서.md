@@ -616,43 +616,134 @@ export interface CommunityPostProps {
 
 ### BottomSheet : 바텀시트
 - 역할
+  - 모바일 중심의 하단 패널을 제공한다.
+  - Base UI Drawer의 focus management, escape, backdrop, portal, swipe 동작을 사용한다.
+  - 내용은 children으로 전달받고, 데이터 조회는 담당하지 않는다.
 
 - props & Interface
 
+```ts
+export type BottomSheetSnapPoint = number | string;
+
+export interface BottomSheetProps {
+  open?: boolean;
+  defaultOpen?: boolean;
+  onOpenChange?: (open: boolean) => void;
+
+  snapPoints?: BottomSheetSnapPoint[];
+  defaultSnapPoint?: BottomSheetSnapPoint | null;
+  snapPoint?: BottomSheetSnapPoint | null;
+  onSnapPointChange?: (snapPoint: BottomSheetSnapPoint | null) => void;
+
+  title: ReactNode;
+  description?: ReactNode;
+  children: ReactNode;
+  showViewAllButton?: boolean;
+  onViewAll?: () => void;
+  className?: string;
+}
+```
+
 - 내부 상태 & 이벤트
+  - onOpenChange는 열림·닫힘을 상위에 전달한다.
+  - Escape, backdrop 클릭, drawer swipe로 닫힐 수 있다.
+  - snapPoints로 바텀시트가 멈출 수 있는 높이를 지정한다.
+  - defaultSnapPoint를 사용하면 바텀시트가 처음 열릴 때 일부 높이만 표시할 수 있다.
+  - snapPoint와 onSnapPointChange를 함께 사용하면 현재 확장 높이를 controlled로 관리할 수 있다.
+  - showViewAllButton이 true이면 onViewAll을 호출하는 전체보기 버튼을 표시한다. 이 버튼은 전체 목록 페이지 이동을 요청한다.
 
 - 사용 예시
+```ts
+<BottomSheet
+  defaultOpen
+  snapPoints={['240px', 1]}
+  defaultSnapPoint="240px"
+  title="주변 게시글"
+  showViewAllButton
+  onViewAll={() => navigate('/posts')}
+>
+  <PostList posts={posts} />
+</BottomSheet>
+```
 
 - 스타일링
+  - Drawer.Popup은 하단 고정, 상단 radius를 사용한다.
+  - 부분 오픈 상태와 전체 오픈 상태의 snap point를 디자인 토큰으로 관리한다.
+  - 바텀시트 위쪽의 막대 모양 drag handle은 “이 영역을 위아래로 끌 수 있다”는 시각적 안내일 뿐, 닫기 버튼 역할을 하면 안 된다.
+  - 긴 콘텐츠는 내부 scroll 영역으로 분리하고 body scroll은 잠근다.
+  - 하단 safe area를 env(safe-area-inset-bottom)으로 보정한다.
 
 - 에러 처리 / 엣지 케이스
+  - title은 필수이며 Drawer.Title에 연결한다.
+  - description이 없으면 Drawer.Description을 렌더링하지 않는다.
+  - showViewAllButton이 true이면 onViewAll을 함께 전달해야 한다.
 
 - Storybook
+  - 기본 
+  - 초기 부분 오픈 상태
+  - snap point 간 드래그 확장
+  - 긴 콘텐츠
+  - 전체보기 버튼 표시 및 페이지 이동
+  - backdrop/Escape 닫기
+  - swipe 닫기
 
 ### Logo : 서비스 로고
 - 역할
+  - 서비스의 심볼 또는 워드마크를 일관된 크기와 비율로 표시한다.
+  - 링크 이동은 href 또는 상위 click handler로 제공한다.
+
 
 - props & Interface
 
+```ts
+export type LogoVariant = 'full' | 'symbol';
+export type LogoSize = 'sm' | 'md' | 'lg';
+
+export interface LogoProps {
+  variant?: LogoVariant;
+  size?: LogoSize;
+  href?: string;
+  alt?: string;
+  className?: string;
+}
+```
+
 - 내부 상태 & 이벤트
+  - 내부 상태는 없다.
+  - href가 있으면 anchor로 렌더링하고, 없으면 span 또는 div로 렌더링한다.
+  - 로고 클릭에 따른 라우팅은 링크 또는 상위 라우터에 위임한다.
 
 - 사용 예시
-
+```ts
+<Logo variant="full" size="md" href="/" alt="서비스 홈" />
+```
 - 스타일링
+  - symbol은 정사각형, full은 고정 aspect ratio를 유지한다.
+  - SVG를 사용할 경우 display: block과 aria-hidden 정책을 일관되게 적용한다.
 
 - 에러 처리 / 엣지 케이스
+  - 장식용 로고는 alt="" 또는 aria-hidden="true"를 사용한다.
+  - 링크 로고에는 의미 있는 accessible name을 제공한다.
+  - 로고 asset이 로드되지 않아도 레이아웃이 무너지지 않도록 intrinsic size를 지정한다.
 
 - Storybook
+  - full/symbol 변형
+  - sm/md/lg 크기
 
 ### RetryModal : 요청 불러오기 실패 시 재시도 제공 모달
 - 역할
+  - 데이터 요청 실패를 설명하고 다시 시도할 수 있는 Dialog를 제공한다.
+  - Base UI Dialog를 사용한다.
+  - 실제 재요청은 onRetry를 호출해 상위에 위임한다.
 
 - props & Interface
-
+```ts
+```
 - 내부 상태 & 이벤트
 
 - 사용 예시
-
+```ts
+```
 - 스타일링
 
 - 에러 처리 / 엣지 케이스
@@ -663,10 +754,14 @@ export interface CommunityPostProps {
 - 역할
 
 - props & Interface
+```ts
+```
 
 - 내부 상태 & 이벤트
 
 - 사용 예시
+```ts
+```
 
 - 스타일링
 
@@ -678,10 +773,14 @@ export interface CommunityPostProps {
 - 역할
 
 - props & Interface
+```ts
+```
 
 - 내부 상태 & 이벤트
 
 - 사용 예시
+```ts
+```
 
 - 스타일링
 
@@ -693,10 +792,14 @@ export interface CommunityPostProps {
 - 역할
 
 - props & Interface
+```ts
+```
 
 - 내부 상태 & 이벤트
 
 - 사용 예시
+```ts
+```
 
 - 스타일링
 
@@ -708,10 +811,14 @@ export interface CommunityPostProps {
 - 역할
 
 - props & Interface
+```ts
+```
 
 - 내부 상태 & 이벤트
 
 - 사용 예시
+```ts
+```
 
 - 스타일링
 
@@ -723,10 +830,14 @@ export interface CommunityPostProps {
 - 역할
 
 - props & Interface
+```ts
+```
 
 - 내부 상태 & 이벤트
 
 - 사용 예시
+```ts
+```
 
 - 스타일링
 
@@ -738,10 +849,14 @@ export interface CommunityPostProps {
 - 역할
 
 - props & Interface
+```ts
+```
 
 - 내부 상태 & 이벤트
 
 - 사용 예시
+```ts
+```
 
 - 스타일링
 
@@ -754,9 +869,14 @@ export interface CommunityPostProps {
 
 - props & Interface
 
+```ts
+```
+
 - 내부 상태 & 이벤트
 
 - 사용 예시
+```ts
+```
 
 - 스타일링
 
@@ -768,10 +888,14 @@ export interface CommunityPostProps {
 - 역할
 
 - props & Interface
+```ts
+```
 
 - 내부 상태 & 이벤트
 
 - 사용 예시
+```ts
+```
 
 - 스타일링
 
@@ -783,10 +907,14 @@ export interface CommunityPostProps {
 - 역할
 
 - props & Interface
+```ts
+```
 
 - 내부 상태 & 이벤트
 
 - 사용 예시
+```ts
+```
 
 - 스타일링
 
@@ -798,10 +926,14 @@ export interface CommunityPostProps {
 - 역할
 
 - props & Interface
+```ts
+```
 
 - 내부 상태 & 이벤트
 
 - 사용 예시
+```ts
+```
 
 - 스타일링
 
@@ -813,10 +945,14 @@ export interface CommunityPostProps {
 - 역할
 
 - props & Interface
+```ts
+```
 
 - 내부 상태 & 이벤트
 
 - 사용 예시
+```ts
+```
 
 - 스타일링
 
@@ -828,10 +964,14 @@ export interface CommunityPostProps {
 - 역할
 
 - props & Interface
+```ts
+```
 
 - 내부 상태 & 이벤트
 
 - 사용 예시
+```ts
+```
 
 - 스타일링
 
@@ -847,10 +987,14 @@ export interface CommunityPostProps {
 - 역할
 
 - props & Interface
+```ts
+```
 
 - 내부 상태 & 이벤트
 
 - 사용 예시
+```ts
+```
 
 - 스타일링
 
@@ -862,10 +1006,14 @@ export interface CommunityPostProps {
 - 역할
 
 - props & Interface
+```ts
+```
 
 - 내부 상태 & 이벤트
 
 - 사용 예시
+```ts
+```
 
 - 스타일링
 
