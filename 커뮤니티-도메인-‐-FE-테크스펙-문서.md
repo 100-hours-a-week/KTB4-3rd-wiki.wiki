@@ -96,6 +96,7 @@ export default function Layout({
 
 ### Avatar : 유저 프로필 이미지
 - 역할
+  - 유저가 등록한 카카오톡 또는 서비스 프로필 이미지를 보여준다.
 
 - props & Interface
 
