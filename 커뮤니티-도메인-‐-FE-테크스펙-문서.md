@@ -419,13 +419,13 @@ export default function Layout({
 
 ## 주요 페이지
 
-- `/` :
-- `/posts/` :
-- `/posts/[postId]`:
-- `/posts/write/location` :
-- `/posts/write/type` :
-- `/posts/write?type=accompany` :
-- `/posts/write?type=community` :
+- `/` : 홈화면
+- `/posts/` : 게시글 목록 화면
+- `/posts/[postId]`: 게시글 상세 화면
+- `/posts/write/location` : 게시글 등록 - 위치선택 화면
+- `/posts/write/type` : 게시글 등록 - 게시글 타입 선택 화면
+- `/posts/write?type=accompany` : 게시글 등록 - 동행모집 게시글 작성 화면
+- `/posts/write?type=community` : 게시글 등록 - 커뮤니티 게시글 작성 화면
 
 ## 상태 관리 전략
 
