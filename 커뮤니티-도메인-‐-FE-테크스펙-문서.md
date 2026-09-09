@@ -567,19 +567,52 @@ export interface PostListProps {
 
 - props & Interface
 ```ts
+export interface PostProps {
+  post: PostSummary;
+  onSelect?: (post: PostSummary) => void;
+  className?: string;
+}
+
+export interface CompanionPostProps {
+  post: CompanionPostSummary;
+  onSelect?: (post: CompanionPostSummary) => void;
+  className?: string;
+}
+
+export interface CommunityPostProps {
+  post: CommunityPostSummary;
+  onSelect?: (post: CommunityPostSummary) => void;
+  className?: string;
+}
 ```
 
 - 내부 상태 & 이벤트
+  - post.type을 확인해 CompanionPost 또는 CommunityPost를 렌더링한다. TypeScript가 각 variant의 전용 필드를 자동으로 좁혀준다.
+  - 제목·본문 영역 클릭은 onSelect(post)를 호출한다.
 
 - 사용 예시
 ```ts
+<Post
+  post={post}
+  onSelect={(selectedPost) => navigate(`/posts/${selectedPost.id}`)}
+/>
 ```
 
 - 스타일링
+  - li 안에서 콘텐츠 영역과 액션 영역을 구분한다.
+  - 클릭 가능한 전체 영역은 키보드 focus가 가능해야 한다.
+  - 제목은 1줄, 디자인 정책에 따른 line clamp를 적용한다.
 
 - 에러 처리 / 엣지 케이스
+  - 작성자 이미지 실패는 Avatar가 처리한다.
+  - 제목이나 작성자 닉네임이 비어 있으면 API 변환 계층에서 fallback을 제공한다.
+  - COMMUNITY의 commentCount가 0이면 0을 표시한다.
 
 - Storybook
+  - COMPANION 게시글
+  - COMMUNITY 게시글
+  - 긴 제목·본문
+  - 이미지가 없는 작성자
 
 ### BottomSheet : 바텀시트
 - 역할
