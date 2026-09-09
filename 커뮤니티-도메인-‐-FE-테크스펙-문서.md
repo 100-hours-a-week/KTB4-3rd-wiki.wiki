@@ -225,7 +225,10 @@
   - **사용 컴포넌트**:
     - Header (헤더 공통 컴포넌트)
       - BackButton (뒤로가기 버튼)
-    - LocationInput (위치 인풋 - 페이지 전용 컴포넌트)
+    - DateInputButton (날짜 인풋)
+    - TimeInputButton (시간 인풋)
+    - LocationInputButton (위치 인풋)
+      - InputButton (날짜,시간,위치 인풋에 사용됨. - 공통 컴포넌트)
     - DatePicker (출발 날짜 - 공통 컴포넌트 사용)
     - TimePicker (출발 시간 - 공통 컴포넌트 사용)
     - Dropdown (이동수단,모집인원 - 공통 컴포넌트 사용)
@@ -259,6 +262,8 @@
   - **상태 초기화**
     - 등록이 성공적으로 완료된 뒤 세션스토리지 초기화
     - 뒤로가기 버튼 클릭 후 게시글 type이 변경된 경우(타입 선택 페이지에서 다음 버튼 클릭) 초기화
+
+---
 
 ## 공통 컴포넌트
 
@@ -316,7 +321,64 @@ export default function Layout({
   - 유저가 등록한 카카오톡 또는 서비스 프로필 이미지를 보여준다.
 
 - props & Interface
-  - 
+
+```
+type AvatarSize = 'sm' | 'md' | 'lg';
+
+interface AvatarProps {
+  src?: string | null;
+  alt: string;
+  size?: AvatarSize;
+  className?: string;
+}
+
+```
+
+- 내부 상태 & 이벤트
+
+  - 이미지 로드 실패 여부를 내부 상태로 관리한다.
+  - src가 없거나 이미지 로드에 실패하면 기본 프로필 이미지를 표시한다.
+  - 이미지 로드 실패 시 onError 이벤트를 통해 대체 이미지로 전환한다.
+  - Avatar는 프로필 이미지 표시만 담당하며, 클릭 이벤트나 유저 정보 조회는 상위 컴포넌트에서 처리한다.
+
+- 사용 예시
+
+```
+<Avatar
+  src={user.profileImageUrl}
+  alt={`${user.nickname}님의 프로필 이미지`}
+  size="md"
+/>
+
+```
+
+- 스타일링
+  - 크기는 size prop에 따라 지정한다.
+    - sm: 댓글 및 목록용 
+    - md: 게시글 및 기본 프로필용 
+    - lg: 게시글 상세 및 프로필 강조 영역용
+  - 이미지가 없는 경우 기본 배경색과 기본 프로필 아이콘을 표시한다.
+  - 이미지 로딩 중 레이아웃이 변경되지 않도록 고정된 너비와 높이를 사용한다.
+
+- 에러 처리 / 엣지 케이스
+  - src가 null, undefined 또는 빈 문자열인 경우 기본 프로필 이미지를 표시한다.
+  - 이미지 URL이 유효하지 않거나 로드에 실패한 경우 기본 프로필 이미지로 대체한다.
+  - 이미지에 alt 값을 제공해 접근성을 보장한다.
+
+- Storybook
+  - 기본 프로필 이미지
+  - 프로필 이미지가 없는 경우
+  - 이미지 로드에 실패한 경우
+  - sm, md, lg 크기별 상태
+  - 긴 alt 텍스트가 전달된 경우
+
+### MyLocationMarker : 유저의 현위치 마커
+- 역할
+  - 사용자의 현재 위치를 지도 위에 표시한다.
+  - 전역 클라이언트 상태로 관리되는 위치 좌표를 전달받아 마커 위치를 갱신한다.
+  - 위치 정보 조회나 권한 요청은 담당하지 않는다.
+
+- props & Interface
 
 - 내부 상태 & 이벤트
 
@@ -328,7 +390,7 @@ export default function Layout({
 
 - Storybook
 
-### MyLocation : 유저의 현위치 마커
+### MyLocationButton : 유저 현위치로 이동시키는 버튼
 - 역할
 
 - props & Interface
