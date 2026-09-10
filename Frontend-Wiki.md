@@ -104,6 +104,7 @@
 
 ## 트러블 슈팅
 - [1. 기술 스택 선정](https://github.com/100-hours-a-week/KTB4-3rd-wiki/wiki/%EA%B8%B0%EC%88%A0%EC%8A%A4%ED%83%9D-%EC%84%A0%EC%A0%95)
+- [2. 테크스펙 문서 - 커뮤니티 도메인](https://github.com/100-hours-a-week/KTB4-3rd-wiki/wiki/%EC%BB%A4%EB%AE%A4%EB%8B%88%ED%8B%B0-%EB%8F%84%EB%A9%94%EC%9D%B8-%E2%80%90-FE-%ED%85%8C%ED%81%AC%EC%8A%A4%ED%8E%99-%EB%AC%B8%EC%84%9C)
 
 <br />
 
