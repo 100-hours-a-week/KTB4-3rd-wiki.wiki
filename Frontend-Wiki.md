@@ -25,25 +25,34 @@
 <br />
 
 ## 컨벤션 룰
-### 코드 컨벤션 (Prettier & ESLint)
+### 코드 컨벤션 ( Oxfmt & Oxlint)
 **네이밍 규칙**
 | 항목 | 케이스 규칙 |
 |-----|----------|
 | 폴더명, 파일명, 변수 및 함수명, 서버 응답 데이터 | camelCase |
 | 컴포넌트명 | PascalCase |
 
-**Prettier**
-| 옵션 | 값 | 설명 |
-|-----|---|-----|
-| trailingComma |  |  |
-| tabWidth |  |  |
-| semi |  |  |
-| singleQuote |	 |  |
-| bracketSpacing |  |  |
-| jsxBracketSameLine |  |  |
-| printWidth |  |  |
+**Oxfmt**
+옵션 | 값 | 설명
+-- | -- | --
+trailingComma | all | 여러 줄로 작성되는 배열, 객체, 함수 매개변수 등에 가능한 경우 후행 쉼표를 추가합니다.
+tabWidth | 2 | 들여쓰기 한 단계당 사용할 공백 수를 2칸으로 지정합니다.
+semi | true | 문장 끝에 세미콜론을 추가합니다.
+singleQuote | true | JavaScript, TypeScript 문자열에 작은따옴표를 사용합니다.
+jsxSingleQuote | false | JSX 속성에는 큰따옴표를 사용합니다.
+bracketSpacing | true | 객체 리터럴의 중괄호 안쪽에 공백을 추가합니다. 예: { name: '홍길동' }
+bracketSameLine | false | 여러 줄 JSX/HTML 태그의 닫는 >를 마지막 속성 줄에 붙이지 않고 다음 줄에 표시합니다.
+printWidth | 100 | 한 줄의 권장 최대 길이를 100자로 지정합니다.
+arrowParens | always | 화살표 함수 매개변수가 하나여도 괄호로 감쌉니다. 예: (value) => value
+useTabs | false | 탭 대신 공백으로 들여씁니다. tabWidth: 2이므로 2칸 공백을 사용합니다.
+sortTailwindcss | true | Tailwind CSS 클래스를 권장 순서에 따라 자동 정렬합니다.
+sortPackageJson | true | package.json의 필드를 Oxfmt의 정해진 순서에 따라 정렬합니다.
+singleAttributePerLine | false | JSX/HTML 태그의 속성을 한 줄에 하나씩 강제하지 않습니다.
 
-**ESLint**
+
+
+
+**Oxlint**
 | 항목 | 설정 내용 |
 |-----|--------|
 | 기본 설정 |  |
