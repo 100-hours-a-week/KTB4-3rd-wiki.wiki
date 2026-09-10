@@ -649,7 +649,6 @@ export interface BottomSheetProps {
   - Escape, backdrop 클릭, drawer swipe로 닫힐 수 있다.
   - snapPoints로 바텀시트가 멈출 수 있는 높이를 지정한다.
   - defaultSnapPoint를 사용하면 바텀시트가 처음 열릴 때 일부 높이만 표시할 수 있다.
-  - snapPoint와 onSnapPointChange를 함께 사용하면 현재 확장 높이를 controlled로 관리할 수 있다.
   - showViewAllButton이 true이면 onViewAll을 호출하는 전체보기 버튼을 표시한다. 이 버튼은 전체 목록 페이지 이동을 요청한다.
 
 - 사용 예시
@@ -750,7 +749,7 @@ export interface RetryModalProps {
 ```
 
 - 내부 상태 & 이벤트
-  - visible과 status는 요청 hook 또는 상위 컨테이너에서 controlled로 관리한다.
+  - visible과 status는 요청 hook 또는 상위 컨테이너에서 상태를 관리한다.
   - visible이 false이면 렌더링하지 않는다.
   - Retry 클릭 시 onRetry를 호출하고 retrying 상태에서는 버튼을 비활성화한다.
   - 재시도 요청이 성공하면 상위에서 visible={false}로 변경해 자동으로 숨긴다.
@@ -1000,7 +999,7 @@ export interface BottomModalProps {
 - 역할
   - 댓글, 글작성 등 단일 행 문자열 입력을 담당하는 순수 input 컴포넌트다.
   - label, description, error layout은 담당하지 않는다.
-  - 입력값은 Base UI convention에 맞춰 value와 onValueChange로 controlled 관리한다.
+  - 입력값은 Base UI convention에 맞춰 value와 onValueChange로 관리한다.
   - 여러 줄 입력은 별도 Textarea 컴포넌트로 분리한다.
 
 - props & Interface
@@ -1270,7 +1269,7 @@ export interface SelectProps<T extends string = string> {
 - 내부 상태 & 이벤트
   - base-ui의 Select를 BaseSelect로 alias해 이름 충돌을 방지한다.
   - BaseSelect.Root, Label, Trigger, Value, Portal, Positioner, Popup, Item을 조합한다.
-  - 선택값은 value와 onValueChange로 controlled 관리한다.
+  - 선택값은 value와 onValueChange로 관리한다.
   - 키보드 탐색, focus management, escape close는 Base UI Select에 위임한다.
   - disabled option은 선택할 수 없다.
 
