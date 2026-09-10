@@ -45,6 +45,10 @@
 ## 주요 페이지
 
 - `/` : 홈화면
+<img width="620" height="634" alt="image" src="https://github.com/user-attachments/assets/ccbb0234-e484-40eb-abf9-dea880bca9f4" />
+<img  height="634" alt="image" src="https://github.com/user-attachments/assets/1a95feb6-e4a1-46f2-9159-f7204a391eee" />
+<img  height="634" alt="image" src="https://github.com/user-attachments/assets/ebb74e1d-e2d9-4b96-8cb1-d75e036d76ee" />
+
   - **주요 기능**: 주변 핀 게시글 조회, 지도 이동
   - **사용 컴포넌트** : 
     - BottomNav (바텀네비바)
@@ -114,6 +118,8 @@
 
 
 - `/posts` : 게시글 목록 화면
+<img height="634" alt="image" src="https://github.com/user-attachments/assets/2a784ba0-d3f1-416a-bfcd-3db8a1ba9256" />
+
   - **주요 기능**: 게시글 목록 조회, 게시글 상세 이동
   - **사용 컴포넌트**:
     - Header (헤더 공통 컴포넌트)
@@ -139,6 +145,8 @@
    - 뒤로가기 버튼 클릭 시 -> /
   
 - `/posts/[postId]`: 게시글 상세 화면
+<img height="634" alt="image" src="https://github.com/user-attachments/assets/18dd3606-7be6-4823-96fd-ca3e0ff45e6f" />
+
   - **주요 기능**: 게시글 상세 조회, 동행모집-> 채팅방 참여 / 커뮤니티 -> 댓글등록
   - **사용 컴포넌트**:
     - Header (헤더 공통 컴포넌트)
@@ -179,9 +187,10 @@
     - 뒤로가기 버튼 클릭 시 -> 이전 화면으로 이동 (홈 `/` 또는 게시글 목록 `/posts`)
 
 - `/posts/write/location` : 게시글 등록 - 위치선택 화면
+<img  height="634" alt="스크린샷 2026-09-10 오후 5 30 58" src="https://github.com/user-attachments/assets/83b13a5b-0853-4e8d-ba7c-9d5ea6b09c84" />
+
   - **주요 기능**: 지도 드래그로 위치 선택, 위치 검색, 선택한 위치 확인
   - **사용 컴포넌트**:
-
     - Map (지도 영역)
     - LocationPickerPin (위치 지정 핀)
 
@@ -207,6 +216,8 @@
     - 이 위치에 핀 등록 버튼 클릭 시 -> `/posts/write/type`
 
 - `/posts/write/type` : 게시글 등록 - 게시글 타입 선택 화면
+<img height="634" alt="image" src="https://github.com/user-attachments/assets/65ee2ca9-a143-4b63-a55d-f864da8afce6" />
+
   - **주요 기능**: 게시글 타입 선택
   - **사용 컴포넌트**:
     - Header (헤더 공통 컴포넌트)
@@ -221,6 +232,8 @@
     - 다음 버튼 클릭 시 -> `/posts/write?type={고른 타입}`
 
 - `/posts/write?type=accompany` : 게시글 등록 - 동행모집 게시글 작성 화면
+<img  height="634" alt="image" src="https://github.com/user-attachments/assets/975d5e3d-f442-4e21-9837-cb860ed2174d" />
+
   - **주요 기능**: 동행 모집 게시글 작성
   - **사용 컴포넌트**:
     - Header (헤더 공통 컴포넌트)
@@ -245,6 +258,8 @@
     - 뒤로가기 버튼 클릭 후 게시글 type이 변경된 경우(타입 선택 페이지에서 다음 버튼 클릭) 초기화
 
 - `/posts/write?type=community` : 게시글 등록 - 커뮤니티 게시글 작성 화면  
+<img  height="634" alt="image" src="https://github.com/user-attachments/assets/9be84f74-eace-48af-a583-2b7f3d73abad" />
+
   - **주요 기능**: 커뮤니티 게시글 작성
 
   - **사용 컴포넌트**:
