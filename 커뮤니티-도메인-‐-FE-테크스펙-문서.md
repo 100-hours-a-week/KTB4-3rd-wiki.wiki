@@ -858,85 +858,281 @@ export interface LocationPermissionModalProps {
 
 - props & Interface
 ```ts
-```
+export type BadgeVariant = 'neutral' | 'primary' | 'success' | 'warning' | 'danger';
+export type BadgeSize = 'sm' | 'md';
 
-- 내부 상태 & 이벤트
+export interface BadgeProps {
+  children: ReactNode;
+  variant?: BadgeVariant;
+  size?: BadgeSize;
+  className?: string;
+  'aria-label'?: string;
+}
+```
 
 - 사용 예시
 ```ts
+<Badge variant="success" size="sm">수락됨</Badge>
 ```
 
 - 스타일링
+  - 짧은 텍스트 기준으로 line-height와 padding을 고정한다.
+  - 긴텍스트는 기본적으로 줄바꿈하지 않고 상위에서 문구를 제한한다.
 
 - 에러 처리 / 엣지 케이스
+  - 빈 children은 렌더링하지 않거나 개발 환경 warning을 남긴다.
 
 - Storybook
+  - variant 전체
+  - sm/md 크기
+  - 긴 텍스트
 
-### Buttom : 버튼 공통 컴포넌트
+### Button : 버튼 공통 컴포넌트
 - 역할
+  - 서비스 전반에서 사용하는 버튼의 의미, 상태, 크기, 시각 스타일을 통일한다.
+  - Base UI Button을 기반으로 만든다.
+  - 페이지 이동 링크는 Button이 아니라 anchor 또는 라우터 Link를 사용한다.
 
 - props & Interface
 ```ts
+export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger';
+export type ButtonSize = 'sm' | 'md' | 'lg';
+
+export interface ButtonProps
+  extends Omit<ComponentPropsWithoutRef<'button'>, 'className'> {
+  variant?: ButtonVariant;
+  size?: ButtonSize;
+  loading?: boolean;
+  className?: string;
+}
 ```
 
 - 내부 상태 & 이벤트
+  - Base UI Button에 disabled, focusableWhenDisabled, onClick을 전달한다.
+  - loading이면 중복 클릭을 막고 loading indicator와 accessible label을 표시한다.
+  - submit button은 type="submit"을 명시적으로 전달한다.
+  - 비동기 처리 완료와 오류는 부모가 관리한다.
 
 - 사용 예시
+
 ```ts
+<Button variant="primary" size="md" onClick={handleSubmit}>
+  저장하기
+</Button>
 ```
 
 - 스타일링
+  - hover, active, focus-visible, disabled, loading 상태를 제공한다.
+  - icon-only button은 고정 정사각형 크기와 필수 aria-label을 사용한다.
 
 - 에러 처리 / 엣지 케이스
+  - loading 상태에서 label이 사라져 accessible name이 없어지지 않도록 aria-labelledby 또는 숨김 label을 제공한다.
+  - Button으로 anchor를 흉내 내지 않는다.
+  - disabled 상태에서도 상태 설명이 필요한 경우 tooltip 또는 별도 안내를 사용한다.
 
 - Storybook
+  - variant 전체
+  - sm/md/lg
+  - hover/focus/active/disabled
+  - loading
+  - icon-only
 
 ### BottomModal : 게시글 상세정보 확인 모달
 - 역할
+  - 게시글 목록 또는 지도에서 선택한 게시글의 상세 정보를 하단 패널로 보여준다.
 
 - props & Interface
+
 ```ts
+export interface BottomModalProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onViewDetail: () => void;
+  children: ReactNode;
+  className?: string;
+}
 ```
 
 - 내부 상태 & 이벤트
+  - 바텀모달의 열림 상태는 부모 컴포넌트가 관리한다. 부모는 open으로 현재 상태를 전달하고, 모달의 닫기 요청은 onOpenChange를 통해 전달받는다.
+  - 닫기 버튼은 항상 렌더링하며, 클릭 시 onOpenChange(false)를 호출한다.
+  - 상세 보기 버튼은 항상 렌더링하며, 클릭 시 onViewDetail을 호출한다.
+  - onViewDetail에서 라우팅을 실행할 수 있지만, 실제 라우팅은 상위 컴포넌트가 담당한다.
+  - 게시글 데이터 조회나 내부 fetch는 하지 않고 children만 렌더링한다.
 
 - 사용 예시
 ```ts
+<BottomModal
+  open={selectedPost !== null}
+  onOpenChange={(open) => !open && setSelectedPost(null)}
+  onViewDetail={() => {
+    if (selectedPost) {
+      navigate(`/posts/${selectedPost.id}`);
+    }
+  }}
+>
+  <PostDetailPreview post={selectedPost} />
+</BottomModal>
 ```
 
 - 스타일링
+  - 화면 좌우에 margin을 두고 하단 네비게이션 위에 떠 있는 floating card 형태로 배치한다.
+  - 카드 하단은 화면 끝에 연결하지 않고, 하단 네비게이션과 일정한 간격을 둔다.
+  - 상단 영역에 닫기 버튼과 상세 보기 버튼을 항상 배치한다.
+  - 닫기 버튼은 aria-label="닫기", 상세 보기 버튼은 aria-label="상세 페이지로 이동"을 제공한다.
+  - children 영역은 사용처에서 필요한 UI를 자유롭게 구성한다.
+  - 카드에는 shadow를 적용해 배경 지도와 구분한다.
+  - 하단 위치는 하단 네비게이션 높이와 safe area를 함께 고려한다.
 
 - 에러 처리 / 엣지 케이스
+  - children은 필수이며, 선택된 게시글이 없을 때의 empty/unavailable UI도 상위에서 전달한다.
+  - onViewDetail은 필수이므로 상세 보기 버튼이 동작하지 않는 상태를 허용하지 않는다.
+  - 상세 보기 버튼 클릭 후 모달을 닫을지 여부는 상위 라우팅 정책에서 결정한다.
+  - children 내부의 요청 상태나 오류는 해당 children 컴포넌트가 처리한다.
 
 - Storybook
+
+닫기 버튼 동작
+상세 보기 버튼을 통한 상세 페이지 이동
+긴 콘텐츠
 
 ### Input : 공통 인풋 컴포넌트 - 댓글, 글작성에 사용
 - 역할
+  - 댓글, 글작성 등 단일 행 문자열 입력을 담당하는 순수 input 컴포넌트다.
+  - label, description, error layout은 담당하지 않는다.
+  - 입력값은 Base UI convention에 맞춰 value와 onValueChange로 controlled 관리한다.
+  - 여러 줄 입력은 별도 Textarea 컴포넌트로 분리한다.
 
 - props & Interface
+
 ```ts
+export type InputSize = 'sm' | 'md' | 'lg';
+
+export interface InputProps
+  extends Omit<
+    ComponentPropsWithoutRef<'input'>,
+    'size' | 'className' | 'value' | 'defaultValue' | 'onChange'
+  > {
+  value: string;
+  onValueChange: (value: string) => void;
+  size?: InputSize;
+  className?: string;
+}}
 ```
 
 - 내부 상태 & 이벤트
+  - value는 현재 입력값이고, onValueChange는 변경된 문자열을 상위에 전달한다.
+  - validation과 submit은 부모 form, InputField, 또는 form library에서 처리한다.
 
 - 사용 예시
 ```ts
+<Input
+  name="comment"
+  value={comment}
+  onValueChange={setComment}
+  placeholder="댓글을 입력해 주세요"
+  maxLength={300}
+/>
 ```
 
 - 스타일링
+  - input control 자체의 크기, border, background, typography를 관리한다.
+  - data-focused, data-disabled, data-invalid 등 Base UI 상태 속성을 selector로 활용한다.
+  - 입력창 높이는 size별로 고정해 레이아웃 이동을 방지한다.
 
 - 에러 처리 / 엣지 케이스
+  - 단독으로 사용할 때는 상위 label 또는 aria-label을 통해 accessible name을 제공한다.
+  - 문자열 trim, 최대 길이, 금칙어 검사는 컴포넌트가 아닌 도메인 validation에서 처리한다.
+  - value와 onValueChange는 항상 함께 전달한다.
 
 - Storybook
+  - default
+  - disabled
+  - sm/md/lg
+  - placeholder
 
-### Toast : 토스트 컴포넌트
+### InputField : label과 validation을 포함한 인풋 필드
 - 역할
+  - Input과 Base UI Field를 조합해 label, description, error를 제공한다.
+  - InputField가 label 연결, 오류 상태 표시, 오류 메시지 연결 같은 반복적인 접근성 처리를 공통으로 담당한다.
+  - 실제 입력값과 validation 결과는 상위 컴포넌트에 전달한다.
 
 - props & Interface
 ```ts
+export interface InputFieldProps
+  extends Omit<InputProps, 'className'> {
+  label: ReactNode;
+  description?: ReactNode;
+  errorMessage?: ReactNode;
+  className?: string;
+  inputClassName?: string;
+}
 ```
 
 - 내부 상태 & 이벤트
+  - Field.Root, Field.Label, Field.Description, Field.Error와 Input을 조합한다.
+  - label은 필수로 받아 input의 accessible name을 보장한다.
+  - errorMessage가 있으면 Field를 invalid 상태로 표시하고 error message를 연결한다.
+  - value와 onValueChange는 내부 Input으로 그대로 전달한다.
+
+- 사용 예시
+```ts
+<InputField
+  name="comment"
+  label="댓글"
+  value={comment}
+  onValueChange={setComment}
+  description="최대 300자까지 입력할 수 있어요."
+  errorMessage={commentError}
+  placeholder="댓글을 입력해 주세요"
+  maxLength={300}
+/>
+```
+
+- 스타일링
+  - error 상태에서는 input의 aria-invalid와 error message 연결을 보장한다.
+  - className은 field wrapper, inputClassName은 실제 input control에 적용한다.
+  - Field 상태에 따라 data-invalid, data-focused, data-disabled 스타일을 적용한다.
+
+- 에러 처리 / 엣지 케이스
+  - description과 error가 동시에 있을 수 없다.
+
+- Storybook
+  - label만 있는 기본 필드
+  - description
+  - error 상태
+  - disabled/readOnly
+  - 긴 label
+  - 긴 error message
+  - sm/md/lg
+
+### Toast : 토스트 컴포넌트
+- 역할
+  - 저장 성공, 요청 실패, 복사 완료 등 일시적인 상태 피드백을 제공한다.
+  - Base UI Toast.Provider, Toast.useToastManager 또는 global manager를 사용한다.
+  - 토스트 내용은 한 줄의 content로만 제공한다.
+  - 긴 오류 내용이나 사용자의 즉시 확인이 필요한 내용은 Dialog를 사용한다.
+
+- props & Interface
+```ts
+export type ToastVariant = 'info' | 'success' | 'warning' | 'error';
+
+export interface ToastData {
+  content: string;
+  variant?: ToastVariant;
+  duration?: number;
+}
+
+export interface ToastProps extends ToastData {
+  id: string;
+}
+```
+
+- 내부 상태 & 이벤트
+  - 앱 root에 하나의 Toast.Provider와 viewport를 둔다.
+  - toastManager.add, close, update, promise를 사용해 toast lifecycle을 관리한다.
+  - duration 만료, swipe dismiss를 처리한다.
+  - action은 한 번만 실행되도록 필요 시 상위에서 idempotency를 보장한다.
 
 - 사용 예시
 ```ts
