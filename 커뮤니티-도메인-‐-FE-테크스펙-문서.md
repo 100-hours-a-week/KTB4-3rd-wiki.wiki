@@ -169,8 +169,8 @@
 
   - **데이터 로딩 시점**
    - api :
-     - /companion-posts/{companion_id} 
-     - /community-posts/{companion_id}   
+     - GET /companion-posts/{companion_id} 
+     - GET /community-posts/{companion_id}   
    - 홈화면에서 캐싱된 데이터가 있는경우: 해당 데이터 즉시 표시 후 백그라운드 refetch
    - 캐싱된 데이터가 없는 경우: 페이지 진입 시 호출
 
@@ -1241,144 +1241,405 @@ export interface HeaderProps {
   - right actions
   - 긴 title
 
-### Dropdown : 드롭다운 컴포넌트
+### Select : 선택 컴포넌트
 - 역할
+  - 여러 옵션 중 하나의 값을 선택하는 UI를 제공한다.
+  - Base UI Select를 감싼 프로젝트 공통 wrapper로 사용한다.
+  - 택시, 자차, 지하철, 버스처럼 선택한 값을 폼 데이터로 관리해야 하는 경우에 사용한다.
 
 - props & Interface
+
 ```ts
+export interface SelectOption<T extends string = string> {
+  value: T;
+  label: ReactNode;
+  disabled?: boolean;
+}
+
+export interface SelectProps<T extends string = string> {
+  label: ReactNode;
+  options: SelectOption<T>[];
+  value: T | null;
+  onValueChange: (value: T | null) => void;
+  placeholder?: ReactNode;
+  disabled?: boolean;
+  className?: string;
+}
 ```
 
 - 내부 상태 & 이벤트
+  - base-ui의 Select를 BaseSelect로 alias해 이름 충돌을 방지한다.
+  - BaseSelect.Root, Label, Trigger, Value, Portal, Positioner, Popup, Item을 조합한다.
+  - 선택값은 value와 onValueChange로 controlled 관리한다.
+  - 키보드 탐색, focus management, escape close는 Base UI Select에 위임한다.
+  - disabled option은 선택할 수 없다.
 
 - 사용 예시
+
 ```ts
+import { Select as BaseSelect } from '@base-ui/react/select';
+
+type Transport = 'taxi' | 'car' | 'subway' | 'bus';
+
+const transportOptions: SelectOption<Transport>[] = [
+  { value: 'taxi', label: '택시' },
+  { value: 'car', label: '자차' },
+  { value: 'subway', label: '지하철' },
+  { value: 'bus', label: '버스' },
+];
+
+function TransportSelect(
+  props: Omit<SelectProps<Transport>, 'label' | 'options'>,
+) {
+  return (
+    <Select
+      {...props}
+      label="이동수단"
+      options={transportOptions}
+      placeholder="이동수단 선택"
+    />
+  );
+}
 ```
 
 - 스타일링
+  - 드롭다운이 열리고 닫힐때 애니메이션을 추가한다
+  - 선택된 항목과 아닌 항목의 구분이 명확해야한다
+
+- 에러 처리 / 엣지 케이스
+  - options가 비어 있으면 popup을 열지 않거나 empty state를 표시한다.
+  - label은 필수로 받아 accessible name을 보장한다.
+  - 중복된 option value를 허용하지 않는다.
+  - 현재 value가 options에 없으면 placeholder 또는 invalid 상태를 표시한다.
+
+- Storybook
+  - 기본 상태 (아무것도 선택하지 않은 상태)
+  - 펼쳐진 상태
+  - 항목이 선택된 상태
+  - disabled 상태
+  - 옵션 하나가 disabled인 상태
+
+
+### DatePicker :날짜 선택기 컴포넌트
+- 역할
+  - 사용자가 날짜 하나를 선택할 수 있는 입력 UI를 제공한다.
+
+- props & Interface
+
+```ts
+export type DateValue = string; // YYYY-MM-DD, timezone 없는 calendar date
+
+export interface DatePickerProps {
+  value?: DateValue | null;
+  defaultValue?: DateValue | null;
+  onValueChange?: (value: DateValue | null) => void;
+  min?: DateValue;
+  max?: DateValue;
+  disabled?: boolean;
+  placeholder?: string;
+  locale?: string;
+  className?: string;
+}
+```
+
+- 내부 상태 & 이벤트
+  - 처음 펼쳐졌을때는 현재의 년/월 화면이 나오도록 한다.
+  - 하나의 날짜만 고를 수 있도록 한다.
+  - 날짜 선택 시 onValueChange를 호출하고 popup을 닫는다.
+
+- 사용 예시
+```ts
+<DatePicker
+  value={startDate}
+  onValueChange={setStartDate}
+  min="2026-01-01"
+  placeholder="날짜를 선택해 주세요"
+/>
+```
+
+- 스타일링
+  - 오늘 날짜 / 선택 날짜 / 미선택 날짜를 구분할수있게 표현한다.
+  - DatePicker가 열리고 닫힐때 애니메이션을 추가한다.
+
+- 에러 처리 / 엣지 케이스
+  - 하나의 날짜만 고를 수 있게 한다.
+  - 년/월 부분을 선택하면 휠 형태의 날짜 picker가 팝업된다.
+
+- Storybook
+  - 기본 상태
+  - 날짜를 고른 상태
+  - 년/월 변경 ui
+  - disabled 상태
+  - 잘못된 value
+
+### TimePicker: 시간 선택기 컴포넌트
+- 역할
+  - 사용자가 하루 중 시간을 선택할 수 있는 입력 UI를 제공한다.
+
+- props & Interface
+
+```ts
+export type TimeValue = string; // HH:mm, 24-hour local time
+
+export interface TimePickerProps {
+  value?: TimeValue | null;
+  defaultValue?: TimeValue | null;
+  onValueChange?: (value: TimeValue | null) => void;
+  min?: TimeValue;
+  max?: TimeValue;
+  step?: number; // minutes, default 30
+  disabled?: boolean;
+  placeholder?: string;
+  className?: string;
+}
+```
+
+- 내부 상태 & 이벤트
+  - value/defaultValue와 onValueChange를 지원한다.
+  - 입력값 parsing, popup open, option highlight를 내부에서 관리한다.
+  - step에 맞는 option을 생성하고 선택 시 HH:mm으로 포매팅한다.
+
+- 사용 예시
+
+```ts
+<TimePicker
+  value={startTime}
+  onValueChange={setStartTime}
+  step={30}
+  min="09:00"
+  max="18:00"
+  placeholder="시간을 선택해 주세요"
+/>
+```
+
+- 스타일링
+  - 입력 형식은 24시간 기준으로 통일한다.
+  - 선택된 시간, disabled 시간, 현재 focus option을 구분한다.
 
 - 에러 처리 / 엣지 케이스
 
 - Storybook
-
-### DatePicker : 데이트피커 컴포넌트
-- 역할
-
-- props & Interface
-```ts
-```
-
-- 내부 상태 & 이벤트
-
-- 사용 예시
-```ts
-```
-
-- 스타일링
-
-- 에러 처리 / 엣지 케이스
-
-- Storybook
-
-### TimePicker: 타임피커 컴포넌트
-- 역할
-
-- props & Interface
-```ts
-```
-
-- 내부 상태 & 이벤트
-
-- 사용 예시
-```ts
-```
-
-- 스타일링
-
-- 에러 처리 / 엣지 케이스
-
-- Storybook
+  - 빈 상태
+  - 기본 시간
+  - 30분/15분 step
+  - disabled
+  - invalid 입력
 
 ### Tooltip : 툴팁 컴포넌트
 - 역할
+  - 아이콘 버튼이나 축약된 UI의 보조 설명을 제공한다.
+  - Base UI Tooltip.Provider, Tooltip.Root, Tooltip.Trigger, Tooltip.Popup을 조합한다.
 
 - props & Interface
 ```ts
+export type TooltipSide = 'top' | 'right' | 'bottom' | 'left';
+
+export interface TooltipProps {
+  content: ReactNode;
+  children: ReactNode;
+  side?: TooltipSide;
+  sideOffset?: number;
+  delay?: number;
+  disabled?: boolean;
+  className?: string;
+}
 ```
 
 - 내부 상태 & 이벤트
+앱 또는 feature root에서 Tooltip.Provider를 한 번 제공한다.
+pointer hover와 keyboard focus에서 tooltip을 표시한다.
 
 - 사용 예시
 ```ts
+<Tooltip
+  content="현재 위치로 이동합니다"
+  delay={300}
+>
+  <button type="button" aria-label="현재 위치">
+    <LocationIcon aria-hidden="true" />
+  </button>
+</Tooltip>
 ```
 
 - 스타일링
+  - popup은 trigger를 가리지 않도록 side offset을 둔다.
 
 - 에러 처리 / 엣지 케이스
-
+  - content가 비어 있으면 tooltip을 렌더링하지 않는다.
+  - 모바일 환경에서는 trigerr 버튼을 누르면 delay 시간동안 툴팁이 노출되고, 해당 시간이 끝나면 자동으로 닫힌다.
+  - 툴팁이 팝업/닫힐때 서서히 나타나고 사라지는 애니메션을 추가한다.
+ 
 - Storybook
-
-- 
-
-## 도메인 공유 컴포넌트
-
-### AccompanyPin : 동행 모집 핀
-- 역할
-
-- props & Interface
-```ts
-```
-
-- 내부 상태 & 이벤트
-
-- 사용 예시
-```ts
-```
-
-- 스타일링
-
-- 에러 처리 / 엣지 케이스
-
-- Storybook
-
-### CommunityPin : 커뮤니티 핀
-- 역할
-
-- props & Interface
-```ts
-```
-
-- 내부 상태 & 이벤트
-
-- 사용 예시
-```ts
-```
-
-- 스타일링
-
-- 에러 처리 / 엣지 케이스
-
-- Storybook
-
-- 
-- 
-
+  - icon trigger
+  - 각 side
+  - delay 변경
 
 
 ## 상태 관리 전략
+### Global State (Zustand Stores)
+- bottomSheetStore: 바텀시트의 열림·닫힘 상태와 현재 snap point
+  - open: 바텀시트 표시 여부
+  - snapPoint: 현재 바텀시트 높이 또는 확장 단계
+  - openBottomSheet, closeBottomSheet, setSnapPoint, reset 액션 제공
+
+```ts
+interface BottomSheetState {
+  open: boolean;
+  snapPoint: number | string;
+  openBottomSheet: (snapPoint?: number | string) => void;
+  closeBottomSheet: () => void;
+  setSnapPoint: (snapPoint: number | string) => void;
+  reset: () => void;
+}
+```
+
+- postDetailStore: 게시글 상세 모달의 표시 여부와 대상 게시글 식별자
+  - open: 상세 모달 표시 여부
+  - postRef: 현재 선택된 게시글의 type과 id, 대상이 없으면 null
+  - openPostDetail(postRef), closePostDetail, reset 액션 제공
+  - openPostDetail 호출 시 모달을 열고 게시글 식별자를 저장한다.
+  - closePostDetail 호출 시 모달을 닫고 postRef를 null로 초기화한다.
+  - 상세 제목·본문·작성자 등 서버 데이터는 postRef를 query key로 사용하는 React Query에서 조회한다.
+
+```ts
+interface PostReference {
+  type: 'COMPANION' | 'COMMUNITY';
+  id: number;
+}
+
+interface PostDetailState {
+  open: boolean;
+  postRef: PostReference | null;
+  openPostDetail: (postRef: PostReference) => void;
+  closePostDetail: () => void;
+  reset: () => void;
+}
+```
+
+- locationStore: 사용자의 위치 좌표와 위치 권한 상태
+  - coordinate: 마지막으로 확인된 위치 좌표, 없으면 null
+  - permissionStatus: prompt | requesting | granted | denied | unavailable
+  - isLoading: 위치 조회 진행 여부
+  - errorMessage: 위치 조회 실패 시 안내 메시지
+  - setCoordinate, setPermissionStatus, setLoading, setError, reset 액션 제공
+  - 브라우저 권한 요청과 geolocation.watchPosition 구독은 위치 hook 또는 서비스 계층에서 수행하고, 결과만 스토어에 반영한다.
+  - 권한 요청을 무한히 반복하지 않도록 denied와 unavailable 상태를 구분한다.
+
+```ts
+interface LocationState {
+  coordinate: MapCoordinate | null;
+  permissionStatus: LocationPermissionStatus;
+  isLoading: boolean;
+  errorMessage: string | null;
+  setCoordinate: (coordinate: MapCoordinate | null) => void;
+  setPermissionStatus: (status: LocationPermissionStatus) => void;
+  setLoading: (isLoading: boolean) => void;
+  setError: (errorMessage: string | null) => void;
+  reset: () => void;
+}
+```
+
+
+- postDraftStore: 작성 중인 게시글의 임시 입력 상태
+  - type: COMPANION 또는 COMMUNITY
+  - title, content: 제목과 본문
+  - origin, destination, departureAt, capacity, transport: 동행 게시글 전용 입력값
+  - setField, setType, resetDraft, saveDraft 액션 제공
+  - 작성 화면 진입 시 기존 임시 작성 상태를 불러올 수 있고, 게시글 작성 완료·취소·로그아웃 시 resetDraft로 초기화한다.
+  - 서버에 게시글 작성 요청이 성공한 뒤에만 작성 완료로 간주하며, 요청 실패 시에는 사용자가 재시도할 수 있도록 draft를 유지한다.
+  - 동행모집 게시글 작성 중, type을 COMMUNITY로 변경하면 동행 게시글 전용 입력값은 초기화된다.
+  - 해당 데이터는 Zutstand persist로 세션스토리지에 저장되며, 새로고침해도 데이터가 사라지지 않는다.
+
+### Local State 
+단일 컴포넌트 내 UI 상태 (e.g., 토스트 팝업, 모달 열림/닫힘 , 입력 필드 값 상태)
+
+### Server Cache State (React Query)
+API 응답 데이터 캐싱 (e.g., 핀 데이터, 게시글 목록, 게시글 상세 정보 등)
 
 ## API 연동
+### 호출할 백엔드 API 목록
+- GET //nearby-posts?lat={}&lng={}&sw_lat={}&sw_lng={}&ne_lat={}&ne_lng={}&cursor={cursor} : 근처 게시글 조회
+  - 홈화면 접근 시 호출, 캐시된 데이터가 fresh하다면 캐시데이터 노출
+  - 게시글 리스트 페이지 접근 시에는 캐시된 데이터 확인 후 해당 데이터가 stale하면 요청
 
-## 라우팅
+- GET /map-pins?sw_lat={}&sw_lng={}&ne_lat={}&ne_lng={} : 지도 핀 조회
+  - 홈화면 접근 시 호출, 캐시된 데이터가 fresh하다면 캐시데이터 노출
+  - 유저가 지도 드래그를 종료하면 호출
+
+- GET/companion-posts/{companion_id} : 동행모집 게시글 상세 조회
+- GET /community-posts/{companion_id} : 커뮤니티 게시글 상세 조회
+  - 해당 게시글의 핀을 클릭했을때 호출
+  - 게시글 상세 페이지 접근 시 호출
+  - 캐시된 데이터가 fresh하다면 캐시데이터 노출
+  - 데이터를 불러오는 중에 아래와 같은 행동을 하면 이전 요청 취소
+    - 다른 핀을 클릭
+    - 모달을 닫기
+
+- GET /community-posts/{post_id}/comments?cursor={cursor} : 댓글 목록 조회
+  - 커뮤니티 게시글의 핀을 클릭했을때 호출
+  - 커뮤니티 게시글의 상세 페이지 접근 시 호출
+  - 캐시된 데이터가 fresh하다면 캐시데이터 노출
+
+- GET /community-posts/{post_id}/comments : 댓글 등록 
+  - 커뮤니티 게시글에서 댓글 등록 버튼 클릭 시 호출
+
+- GET /companion-posts : 동행모집 게시글 등록
+  - 동행 모집 게시글 작성 페이지에서 등록 버튼 클릭 시 호출
+
+- GET /community-posts : 커뮤니티 게시글 등록
+  - 커뮤니티 게시글 작성 페이지에서 등록 버튼 클릭 시 호출 
+
+### API 호출 처리
+- fetch API 사용
+- API 요청/응답 상태에 따른 로딩 인디케이터(Spinner, Skeleton UI) 표시.
+  - 버튼 로딩의 경우는 Spinner 표시
+  - 게시글 목록이나 게시글 상세같은 경우는 스켈레톤 표시
+  - 지도 위에 올라가는 핀이나 사용자 위치는 이전 값을 표시하거나 아예 표시하지 않는다.
+  - 모든 로딩 상태는 로딩 시간이 1초 이상일때 표시한다. 
+- API 오류 발생 시 사용자에게 친화적인 메시지 표시 및 로깅.
+  - POST 요청의 경우 기본적으로는 토스트를 통해 알린다.
+  - GET 요청의 경우는 해당 섹션에 오류 안내와 재시도 버튼을 제공한다. 
+- React Query를 활용하여 중복 호출 방지, 캐시 관리, 자동 재요청 등 처리.
+  
 
 ## 폼 처리 및 유효성 검증
+- React Hook Form 사용하여 폼 상태 관리 및 유효성 검증 로직 구현.
+    - 각 페이지에서 폼을 정의할 때는 `useForm()` 훅을 최상단에서 사용.
+    - 복잡한 폼 등은 **별도 컴포넌트**로 분리하여 `useFormContext()` 또는 `Controller`를 활용.
+- 유효성 검증 로직
+    - **클라이언트 측**:
+        - React Hook Form의 `register`에 `required`, `pattern` 등 기본 옵션 사용.
+        - [Zod](https://github.com/colinhacks/zod)를 연동해 `resolver` 형태로 적용.
+        - 제출 시(`handleSubmit`) 폼 전역의 모든 필드에 대한 **동시 검증**이 이뤄짐.
+    - **서버 측**(백엔드)에서도 별도 검증 로직 존재:
+        - 서버로 전송한 데이터가 유효하지 않을 경우(예: 허용되지 않은 포맷, 중복된 쿠폰 등), API 에러(4xx)로 응답.
+        - **프론트엔드 처리**: 이 에러를 받아서 폼 필드로 노출 (예: “본문을 500자 미만으로 작성해주세요”).
+    - 최초 유효성 검사 시점은 버튼 클릭시, 재검사는 onChange 시점에 진행
+    - 오류 발생 시 인풋 필드에 명확한 오류 메시지 표시
 
 # **이외 고려사항들 (Other Considerations) (Optional)**
 
 
-- 테스트 전략
-- 로깅 및 분석
-- UI일관성 유지 방안
-- 에러 처리 정책
+### 테스트 전략
+  - Unit Test: Vitest
+    - 순수 함수, 유틸리티, Zustand store 단위 테스트
+
+  - Integration Test: Vitest + React Testing Library + MSW
+    - 여러 컴포넌트의 상호작용
+    - 사용자 입력 및 상태 변경
+    - API 요청·성공·실패 시나리오
+
+  - E2E Test: Playwright
+    - 실제 브라우저 환경의 주요 사용자 흐름
+    - 게시글 조회, 핀 선택, 상세 모달, 게시글 작성 등
+
+### 로깅 및 분석
+  - GA를 사용해 사용자 인터렉션 분석
+  - Sentry를 통해 에러분석
+
+### UI일관성 유지 방안
+- 디자인시스템에 있는 컴포넌트를 최대한 재사용
+- 기반이 되는 기본 공통 컴포넌트 구축에 신경쓰기
 
 # **함께 논의하고 싶은 내용 (Open Questions) (Optional)**
 
