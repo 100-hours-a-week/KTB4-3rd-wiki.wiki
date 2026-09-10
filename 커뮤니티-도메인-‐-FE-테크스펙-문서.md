@@ -97,7 +97,7 @@
         - CommunityDetailSkeleton (로딩 스켈레톤 Ui)
           - Skeleton (스켈레톤 공통 컴포넌트)
                
-    - RetryModal ( 위치/핀 데이터 조회 재시도 모달)
+    - RetryNotice ( 위치/핀 데이터 조회 재시도 패널)
     - LocationPermissionModal (위치정보 허용 유도 모달)
     - Toast (토스트 컴포넌트)
 
@@ -193,7 +193,7 @@
     - Button (핀 등록 버튼 - 버튼 공통 컴포넌트 사용)
     - Text (조회 위치 정보 확인 텍스트 - 텍스트 공통 컴포넌트 사용)
 
-    - RetryModal ( 위치/핀 데이터 조회 재시도 모달)
+    - RetryNotice ( 위치/핀 데이터 조회 재시도 안내 패널)
     - LocationPermissionModal (위치정보 허용 유도 모달)
 
   - **데이터 로딩 시점**
@@ -730,47 +730,131 @@ export interface LogoProps {
   - full/symbol 변형
   - sm/md/lg 크기
 
-### RetryModal : 요청 불러오기 실패 시 재시도 제공 모달
+### RetryNotice : 요청 불러오기 실패 시 재시도 제공 안내 패널
 - 역할
-  - 데이터 요청 실패를 설명하고 다시 시도할 수 있는 Dialog를 제공한다.
-  - Base UI Dialog를 사용한다.
+  - 데이터 요청 실패를 화면 상단에서 안내하고 다시 시도할 수 있는 action을 제공한다.
   - 실제 재요청은 onRetry를 호출해 상위에 위임한다.
 
 - props & Interface
 ```ts
+export type RetryNoticeStatus = 'error' | 'retrying';
+
+export interface RetryModalProps {
+  visible: boolean;
+  status: RetryNoticeStatus;
+  onRetry: () => void | Promise<void>;
+  message: ReactNode;
+  retryLabel?: string;
+  className?: string;
+}
 ```
+
 - 내부 상태 & 이벤트
+  - visible과 status는 요청 hook 또는 상위 컨테이너에서 controlled로 관리한다.
+  - visible이 false이면 렌더링하지 않는다.
+  - Retry 클릭 시 onRetry를 호출하고 retrying 상태에서는 버튼을 비활성화한다.
+  - 재시도 요청이 성공하면 상위에서 visible={false}로 변경해 자동으로 숨긴다.
+  - 별도의 닫기 버튼, Escape close, backdrop close 이벤트는 제공하지 않는다.
 
 - 사용 예시
 ```ts
+const shouldShowRetry =
+  query.status === 'error' || query.status === 'loading';
+
+<RetryModal
+  visible={shouldShowRetry}
+  status={query.status === 'loading' ? 'retrying' : 'error'}
+  onRetry={query.refetch}
+  message="게시글을 불러오지 못했어요. 잠시 후 다시 시도해 주세요."
+/>
 ```
+
 - 스타일링
+  - 화면 상단에 오류 아이콘, 안내 문구, 재시도 버튼을 수직으로 배치한다.
+  - 오류 안내 컨테이너에는 role="alert" 또는 aria-live="assertive"를 적용한다.
+  - retrying 중에는 retry label을 다시 불러오는 중…으로 변경한다.
+  - 일반 콘텐츠와 시각적으로 구분하되 페이지 이용을 막는 backdrop은 사용하지 않는다.
 
 - 에러 처리 / 엣지 케이스
+  - 연속 재시도 시 loading lock을 적용한다.
+  - 네트워크 오류와 권한 오류를 같은 문구로 뭉뚱그리지 않는다.
+  - 재시도 자체가 실패하면 안내 영역을 유지하고 최신 오류 메시지를 상위에서 갱신한다.
+  - visible이 true인데 status가 retrying이면 버튼은 비활성화되어야 한다.
+  - 오류가 해결된 뒤에만 상위에서 visible을 false로 변경한다.
 
 - Storybook
+  - 기본 오류
+  - 재시도 loading
+  - 재시도 성공 후 닫힘
+  - 재시도 실패
+  - 긴 안내 문구
+  - retry button disabled 상태
 
 ### LocationPermissionModal : 위치정보 허용 유도 모달
 - 역할
+  - 위치 기능에 필요한 권한과 사용 목적을 안내한다.
+  - Base UI Dialog를 사용한다.
+  - 브라우저 권한 요청은 사용자의 명시적인 버튼 클릭에서 onRequestPermission을 호출한다.
 
 - props & Interface
 ```ts
+export type LocationPermissionStatus =
+  | 'prompt' // 아직 위치 권한을 요청하지 않은 상태
+  | 'requesting' // 사용자가 허용 버튼을 눌러 권한 요청 중인 상태
+  | 'granted' // 위치 권한이 허용된 상태
+  | 'denied' // 사용자가 위치 권한을 거부한 상태
+  | 'unavailable';  // 브라우저 미지원, HTTPS 아님 등으로 위치 기능을 사용할 수 없는 상태
+
+export interface LocationPermissionModalProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onRequestPermission: () => void | Promise<void>;
+  status?: LocationPermissionStatus;
+  errorMessage?: string;
+  className?: string;
+}
 ```
 
 - 내부 상태 & 이벤트
+  -  위치 관련 hook 또는 부모 컴포넌트가 브라우저의 Permissions API와 Geolocation API 결과를 바탕으로 권한 상태를 관리한다.  - 허용 버튼은 onRequestPermission을 호출한다.
+  - requesting 중 중복 요청을 막는다.
+  - 권한 허용 시 상위에서 모달을 닫는다.
 
 - 사용 예시
 ```ts
+
+<LocationPermissionModal
+  open={locationPermission === 'prompt' || locationPermission === 'denied'}
+  onOpenChange={setPermissionModalOpen}
+  onRequestPermission={requestLocationPermission}
+  status={locationPermission}
+  errorMessage="브라우저 설정에서 위치 권한을 허용해 주세요."
+/>
+
 ```
 
 - 스타일링
+  - 위치 아이콘, 사용 목적, 허용 버튼, 나중에 하기 버튼을 명확히 구분한다.
+  - 개인정보 안내는 본문에서 읽을 수 있는 대비와 크기로 제공한다.
+  - denied 상태에서는 브라우저 설정으로 이동해야 할 수 있다는 안내를 추가한다.
 
 - 에러 처리 / 엣지 케이스
+  - HTTPS가 아니거나 브라우저가 Geolocation API를 지원하지 않으면 unavailable을 표시한다.
+  - 권한 요청을 모달 mount 시 자동 호출하지 않는다.
+  - 사용자가 거절한 경우 계속 반복해서 강제 노출하지 않고, 상위에서 재노출 정책을 결정한다.
+  - 허용됐지만 위치 취득에 실패한 경우 permission 오류와 위치 취득 오류를 구분한다.
 
 - Storybook
+  - prompt
+  - requesting
+  - granted
+  - denied
+  - unavailable
+  - 긴 오류 메시지
 
 ### Badge : 뱃지 컴포넌트
 - 역할
+  - 상태, 카테고리, 숫자 등 짧은 보조 정보를 표시한다.
 
 - props & Interface
 ```ts
