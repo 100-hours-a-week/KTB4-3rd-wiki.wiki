@@ -145,7 +145,7 @@
    - 뒤로가기 버튼 클릭 시 -> /
   
 - `/posts/[postId]`: 게시글 상세 화면
-<img height="634" alt="image" src="https://github.com/user-attachments/assets/18dd3606-7be6-4823-96fd-ca3e0ff45e6f" />
+<img height="634" alt="image" src="https://github.com/user-attachments/assets/447e757b-b055-466d-b0b0-1ed23b6a5553" />
 
   - **주요 기능**: 게시글 상세 조회, 동행모집-> 채팅방 참여 / 커뮤니티 -> 댓글등록
   - **사용 컴포넌트**:
