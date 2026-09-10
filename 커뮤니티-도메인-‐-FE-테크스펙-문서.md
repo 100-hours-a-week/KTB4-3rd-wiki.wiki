@@ -992,9 +992,9 @@ export interface BottomModalProps {
 
 - Storybook
 
-닫기 버튼 동작
-상세 보기 버튼을 통한 상세 페이지 이동
-긴 콘텐츠
+  - 닫기 버튼 동작
+  - 상세 보기 버튼을 통한 상세 페이지 이동
+  - 긴 콘텐츠
 
 ### Input : 공통 인풋 컴포넌트 - 댓글, 글작성에 사용
 - 역할
@@ -1131,21 +1131,43 @@ export interface ToastProps extends ToastData {
 - 내부 상태 & 이벤트
   - 앱 root에 하나의 Toast.Provider와 viewport를 둔다.
   - toastManager.add, close, update, promise를 사용해 toast lifecycle을 관리한다.
-  - duration 만료, swipe dismiss를 처리한다.
-  - action은 한 번만 실행되도록 필요 시 상위에서 idempotency를 보장한다.
+  - duration이 만료되면 Base UI toast manager가 토스트를 자동으로 제거한다.
 
 - 사용 예시
 ```ts
+const toastManager = Toast.useToastManager();
+
+toastManager.add({
+  // app Toast wrapper의 content를 Base UI Toast.Description으로 매핑한다.
+  description: '저장했어요',
+  data: { variant: 'success' },
+});
 ```
 
 - 스타일링
+  - 토스트 위치는 desktop/mobile 및 safe area를 고려한다.
+  - content는 한 줄로 표시하고, 긴 문구는 ellipsis로 제한한다.
+  - 여러 개가 쌓일 때 --toast-index, --toast-offset-y를 사용해 stack animation을 관리한다.
 
 - 에러 처리 / 엣지 케이스
+  - 토스트에 너무 긴 서버 오류 원문을 표시하지 않는다.
+  - content가 빈 문자열이면 토스트를 생성하지 않고 개발 환경 warning을 남긴다.
+  - 페이지가 unmount돼도 전역 Provider가 유지되는 위치에 둔다.
+  - 동일 요청에 대한 중복 토스트 방지는 API 요청 hook 또는 상위 상태 관리 계층에서 담당한다.
 
 - Storybook
+  - info/success/warning/error
+  - 한 줄 content
+  - stacked toast
+  - 긴 content ellipsis
+  - duration에 따른 자동 dismiss
 
 ### Map : 공통 지도영역 컴포넌트
 - 역할
+  - 카카오맵 SDK의 지도 생성·표시 영역과 공통 lifecycle을 캡슐화한다.
+  - 중심 좌표, 지도 level, children overlay를 받아 MyLocationMarker, AccompanyPin, CommunityPin을 표시한다. 
+  - 위치 조회, 게시글 fetch, 권한 요청은 담당하지 않는다.
+  - 지도 SDK의 Map 인스턴스를 context로 제공해 자식 overlay 컴포넌트가 지도에 연결될 수 있도록 한다.
 
 - props & Interface
 
@@ -1166,22 +1188,58 @@ export interface ToastProps extends ToastData {
 
 ### Header : 공통 헤더 컴포넌트
 - 역할
+  - 페이지 상단의 제목, left/right slot, 서비스 로고를 일관되게 배치한다.
+  - 뒤로가기 버튼과 보조 action은 slot으로 전달받아 렌더링한다.
+  - semantic <header>와 heading hierarchy를 보장한다.
 
 - props & Interface
+
 ```ts
+export interface HeaderProps {
+  title?: ReactNode;
+  logo?: ReactNode;
+  leftSlot?: ReactNode;
+  rightSlot?: ReactNode;
+  className?: string;
+}
 ```
 
 - 내부 상태 & 이벤트
+  - 내부 상태는 없다.
+  - leftSlot, rightSlot에 전달된 action을 그대로 렌더링한다.
+  - 뒤로가기 버튼의 UI와 실제 라우팅은 상위 컴포넌트가 결정한다.
+  - right slot action의 상태는 해당 action 컴포넌트가 관리한다.
 
 - 사용 예시
+
 ```ts
+<Header
+  title="커뮤니티"
+  leftSlot={
+    <IconButton
+      icon={<ArrowLeftIcon aria-hidden="true" />}
+      label="뒤로가기"
+      onClick={() => router.back()}
+    />
+  }
+  rightSlot={<Button aria-label="게시글 작성">작성</Button>}
+/>
 ```
 
 - 스타일링
+  - 높이와 좌우 padding을 token으로 고정한다.
+  - 항상 position: sticky로 동작한다.
+  - icon-only control에는 accessible label을 제공한다.
 
 - 에러 처리 / 엣지 케이스
+  - title, logo, leftSlot이 모두 없으면 빈 헤더를 렌더링하지 않고 개발 warning을 남긴다.
 
 - Storybook
+  - title만 있는 상태
+  - leftSlot에 back button을 전달한 상태
+  - logo
+  - right actions
+  - 긴 title
 
 ### Dropdown : 드롭다운 컴포넌트
 - 역할
