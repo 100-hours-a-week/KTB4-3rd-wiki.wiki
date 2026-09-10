@@ -27,7 +27,7 @@
     - SSR/ISR 활용 및 라우팅, 이미지최적화 등 편의성 고려
 - **상태관리:** zustand
     - 보일러플레이트가 적고 Context API 대비 성능 이점, Redux보다 쉬운 사용성
-- **UI** **컴포넌트:** SEED ui 디자인시스템 활용 + 커뮤니티 특화 컴포넌트 개발
+- **UI** **컴포넌트:** base ui 라이브러리 사용
 - **스타일링:** tailwind CSS
     - 개발 편의성 및 SEED ui 호환성 고려
 - **폼 관리:** React Hook Form
