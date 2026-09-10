@@ -1594,13 +1594,13 @@ API 응답 데이터 캐싱 (e.g., 핀 데이터, 게시글 목록, 게시글 �
   - 커뮤니티 게시글의 상세 페이지 접근 시 호출
   - 캐시된 데이터가 fresh하다면 캐시데이터 노출
 
-- GET /community-posts/{post_id}/comments : 댓글 등록 
+- POST /community-posts/{post_id}/comments : 댓글 등록 
   - 커뮤니티 게시글에서 댓글 등록 버튼 클릭 시 호출
 
-- GET /companion-posts : 동행모집 게시글 등록
+- POST /companion-posts : 동행모집 게시글 등록
   - 동행 모집 게시글 작성 페이지에서 등록 버튼 클릭 시 호출
 
-- GET /community-posts : 커뮤니티 게시글 등록
+- POST /community-posts : 커뮤니티 게시글 등록
   - 커뮤니티 게시글 작성 페이지에서 등록 버튼 클릭 시 호출 
 
 ### API 호출 처리
