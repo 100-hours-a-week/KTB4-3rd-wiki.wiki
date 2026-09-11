@@ -1752,16 +1752,61 @@ toastManager.add({
 
 
 - 내부 상태 & 이벤트
+  - `status`는 `loading | ready | error`로 관리한다. SDK 로딩과 지도 생성 중에는 loading, 인스턴스 생성 완료 시 ready, SDK 로드 또는 초기화 실패 시 error로 전환한다. ready는 지도 인스턴스를 사용할 수 있다는 의미이며 모든 지도 타일의 다운로드 완료를 의미하지 않는다.
+  - `containerRef`는 지도 DOM을, `mapRef`는 SDK 지도 인스턴스를 보관한다. SDK 준비와 container mount가 모두 완료된 뒤 생성하고, 준비된 인스턴스를 context로 제공한다. 자식 overlay는 context가 준비된 뒤 지도에 연결한다.
+  - `center.latitude`, `center.longitude` 값이 변경되면 기존 인스턴스의 `setCenter`, `level`이 변경되면 `setLevel`로 반영한다. 같은 좌표의 새 객체가 전달되거나 children만 변경된 경우 지도를 다시 생성하거나 중심을 되돌리지 않는다.
+  - 사용자 드래그·확대/축소의 실제 화면 위치는 SDK가 관리한다. 외부 center/level 값이 변경될 때만 해당 값을 반영하며, 지도 이동마다 동일한 값을 React state에 중복 저장하지 않는다.
+  - 지도 context를 사용하는 기능별 adapter/hook은 필요에 따라 `dragend`(드래그 종료), `zoom_changed`(확대 수준 변경), `idle`(이동·확대/축소 종료)을 구독한다. 게시글 조회와 선택 위치 저장은 해당 기능 계층에서 처리한다. 현재 MapProps에는 외부 이벤트 callback이 없다.
+  - container 크기가 바뀌면 ResizeObserver로 감지해 현재 지도 중심을 보관하고 `relayout()` 후 복원한다. 크기가 0인 동안은 갱신을 보류한다. SDK 메서드와 이벤트는 [카카오 지도 Web API 문서](https://apis.map.kakao.com/web/documentation/)를 따른다.
+  - unmount 시 각 등록 주체가 이벤트 listener, overlay 연결, ResizeObserver, 로딩 표시 timer를 정리하고 지도 참조를 비운다. SDK 로드가 늦게 완료되어도 이미 해제된 container에 지도를 생성하거나 상태를 갱신하지 않는다.
 
 - 사용 예시
-```ts
-```
+
+  Map과 MyLocationMarker를 가져온 Client Component 안에서 사용한다. 아래 좌표는 예시이며 실제 사용자 위치는 상위 위치 hook에서 전달한다.
+
+  ```tsx
+  function MapExample() {
+    const exampleCenter: MapCoordinate = {
+      latitude: 37.5665,
+      longitude: 126.9780,
+    };
+
+    return (
+      <section aria-label="주변 지도" className="h-[400px] w-full">
+        <Map center={exampleCenter} level={3} className="h-full w-full">
+          <MyLocationMarker position={exampleCenter} accuracy={30} />
+        </Map>
+      </section>
+    );
+  }
+  ```
+
+  - 지도만 표시하려면 children을 생략한다. 실제 위치를 아직 얻지 못한 경우 상위에서 기본 지도 중심을 전달하고, MyLocationMarker에는 `position={null}`을 전달해 마커를 숨긴다.
+  - 내 위치 이동이나 검색 결과 이동은 상위에서 center를 변경해 요청한다. 부모 영역의 높이를 지정해야 `h-full`이 실제 지도 높이로 계산된다.
 
 - 스타일링
+  - 기본 container는 `relative h-full w-full overflow-hidden`으로 구성하고 className을 병합한다. 화면별 높이와 배치는 부모가 지정한다.
+  - SDK가 DOM을 생성하는 지도 영역과 React가 렌더링하는 로딩·오류 안내 영역을 분리한다. 지도 영역은 container를 채우고 안내는 그 위에 배치한다.
+  - 로딩·오류 상태에서도 지도 영역의 크기를 유지한다. 로딩 표시는 기존 공통 정책에 따라 1초 이상 걸릴 때 노출하고, 안내에는 `role="status"`, 오류에는 `role="alert"`를 적용한다.
+  - 지도 위 버튼·바텀시트는 페이지에서 배치하고 safe area와 겹침을 조정한다. SDK의 로고·저작권 표기가 가려지지 않도록 한다.
 
 - 에러 처리 / 엣지 케이스
+  - SDK 로드 실패·초기화 예외는 error로 전환하고 지도 영역 안에 “지도를 불러오지 못했어요” 안내를 표시한다. 네트워크 오류는 재시도 버튼으로 SDK 로딩·초기화를 다시 시도하며 진행 중 중복 클릭을 막는다. 앱 키·허용 도메인 설정 오류는 개발 로그로 구분하고 자동 재시도를 반복하지 않는다.
+  - center는 위도 -90부터 90, 경도 -180부터 180 범위의 유한한 숫자만 허용한다. level은 사용하는 지도 유형이 지원하는 범위의 정수인지 검증한다. 초기 입력이 잘못되면 SDK 생성을 중단하고 안내하며, 생성 이후 잘못된 값이 들어오면 마지막 정상 화면을 유지하고 개발 warning을 남긴다. 유효한 값이 전달되면 다시 초기화 또는 갱신한다.
+  - SDK는 브라우저 mount 이후 로드한다. 서버 렌더링 중 window나 지도 SDK에 접근하지 않으며, 공통 loader가 script 로드 요청을 공유해 여러 Map이 동시에 mount되어도 중복 삽입하지 않는다.
+  - 숨겨진 탭·패널에서 처음 표시되거나 가로/세로 방향이 바뀌면 실제 크기를 확인한 뒤 relayout한다. 부모 높이가 지정되지 않은 경우 개발 warning으로 원인을 알린다.
+  - children이 없으면 지도만 표시한다. 사용자 위치가 없거나 권한이 거부되어도 유효한 center가 있으면 지도를 표시하며 위치 권한 안내는 상위 기능에서 처리한다.
+  - 빠른 mount/unmount와 개발 환경의 effect 재실행에서도 인스턴스·listener·overlay가 중복 생성되지 않도록 생성과 정리를 대칭으로 처리한다. 한 Map의 해제 때문에 다른 Map이 사용하는 공통 SDK script를 제거하지 않는다.
 
 - Storybook
+  - Default: 유효한 center와 level로 children 없이 지도를 표시한다.
+  - WithMyLocationMarker: 자식 마커와 정확도 원을 표시하고, position이 null이면 마커만 숨겨지는지 확인한다.
+  - CenterAndLevelChange: Controls에서 중심 좌표·확대 수준을 변경했을 때 기존 지도 인스턴스에 반영되는지 확인한다. 같은 좌표의 새 객체를 전달해도 드래그한 위치가 되돌아가지 않는지 확인한다.
+  - Loading: SDK 준비를 지연시켜 영역 크기가 유지되고 1초 이후 로딩 안내가 나타나는지 확인한다.
+  - LoadErrorAndRetry: SDK 로드 실패, 재시도 중 버튼 비활성화, 재시도 성공·재실패 상태를 확인한다.
+  - InvalidInput: 범위를 벗어난 좌표·level 및 NaN 입력에 대한 안내, 기존 정상 화면 유지, 정상 값으로 복구되는 동작을 확인한다.
+  - ResizeAndRemount: 모바일/데스크톱 크기, 숨김 후 표시, 반복 mount/unmount에서 지도 재배치와 listener·overlay 정리를 확인한다.
+  - 시각·상호작용 검증용 story는 SDK loader/adapter mock으로 성공·지연·실패를 재현한다. 실제 SDK 연결 story는 별도로 두어 등록된 Storybook 도메인에서 확인한다. 로딩·오류 재현을 위해 MapProps에 없는 prop을 추가하지 않는다.
 
 ### Header : 공통 헤더 컴포넌트
 - 역할
