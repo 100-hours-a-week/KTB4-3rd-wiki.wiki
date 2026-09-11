@@ -1,1670 +1,10 @@
-# 커뮤니티 도메인 — FE 테크스펙 보완본
+# **배경 (Background)**
 
-작성일: 2026-09-11 · 기준 원문: 2026-09-10 18:19 KST 수정본(21 revisions)
+### 프로젝트 목표
 
-이 문서는 원문의 기술 방향과 화면 흐름을 유지하면서 Props 계약, 상태 소유권, 컴포넌트 관계, 누락 항목을 통합한 보완 명세다. 실제 코드 구현과 백엔드 계약은 별도 검증이 필요하다. 기존 화면 이미지와 참고 링크는 마지막 절에 보존했다.
+사용자가 커뮤니티 글 조회부터 작성, 동행모집 참여까지 매끄럽고 직관적인 인터페이스를 통해 빠르고 쉽게 커뮤니티 기능을 사용할 수 있도록 UX를 극대화하고, 프론트엔드 성능과 개발 효율성을 고려해 설계한다.
 
-**구분 규칙:** 원문에 없는 기본값·추가 Props·경계 처리·라우팅 보완은 이 보완본의 제안이다. 명칭·문법·명확한 참조 오류는 교정했다. 백엔드 계약과 제품 정책이 필요한 사항은 ‘확인 항목’에 남겼다. Props는 프로젝트 wrapper의 목표 계약이며 Base UI의 원시 API와 동일하다고 가정하지 않는다.
-
-## 1. 목표와 범위
-
-지도에서 주변 커뮤니티·동행모집 게시글을 찾고, 목록과 상세를 확인하며, 댓글 작성·동행 참여·게시글 등록을 매끄럽게 수행한다. 모바일 사용성, 접근성, 데이터 재사용과 유지보수성을 함께 고려한다.
-
-알림 전달과 채팅방 내부 설계는 별도 도메인 범위다. 동행 참여 결과를 받고 채팅방으로 이동하는 경계 계약은 이 문서에서 다룬다.
-
-## 2. 기술과 책임 경계
-
-| 영역 | 선택 | 책임 |
-|---|---|---|
-| 프레임워크 | Next.js 16 + React 19 | App Router, 서버 렌더링, 상호작용 경계 |
-| 공통 UI | Base UI + Tailwind CSS | 접근성 primitive와 프로젝트 디자인 토큰 |
-| 공유 UI 상태 | Zustand | 위치, 선택 게시글 식별자, 바텀시트, 초안 |
-| 서버 상태 | TanStack Query v5 기준 보완 | 캐시, 재시도, 요청 취소, 무한스크롤 |
-| 폼 | React Hook Form + Zod | 값, 필드 오류, 제출 검증 |
-| 지도 | Kakao Maps JavaScript SDK | 지도·오버레이·장소 검색 |
-| 검증·관측 | Vitest, RTL, MSW, Playwright, Storybook, GA, Sentry | 동작·접근성·실패 검증 |
-
-공통 UI는 도메인 store나 API를 직접 가져오지 않는다. 페이지 컨테이너와 feature hook이 데이터를 받아 Props로 내리고 UI는 callback으로 사용자 의도를 올린다. 서버→클라이언트 경계에는 직렬화 가능한 데이터를 전달한다. 일반 callback과 SDK 인스턴스는 클라이언트 경계 안에서 생성한다.
-
-서버 응답을 Zustand와 Query에 중복 저장하지 않는다. 같은 입력값을 RHF와 Zustand가 동시에 수정하지 않는다. RHF가 편집 상태를 소유하고 초안 저장소에는 스냅샷을 단방향으로 저장한다.
-
-## 3. 페이지·라우팅·렌더링
-
-| 경로 | 기능·구성 | 진입·전환 정책 |
-|---|---|---|
-| `/` | Map, 핀, 내 위치, CommunityViewTabs, 프로필 Menu, BottomSheet/PostList, PostDetailModal, 작성 링크, BottomNav | 위치와 bounds 준비 후 핀·주변 목록 병렬 조회. 한 요청 실패가 다른 영역을 가리지 않음 |
-| `/posts` | Header/BackButton, PostList, BottomNav | 홈의 동일 조건 캐시 재사용. 직접 진입 시 위치·검색 조건 준비 |
-| `/posts/[postId]?type=companion 또는 community` | 유형별 상세, 댓글/참여 | 보완 제안: 유형을 URL에 포함해 ID 충돌·새로고침 식별 문제 해결 |
-| `/posts/write/location` | Map, LocationPickerPin, SearchLocationInput, LocationList, 확정 버튼 | 결과를 draft.location에 저장. 뒤로가기는 검색 목록이 열렸으면 목록 닫기, 아니면 홈 |
-| `/posts/write/type` | CommunityButton, CompanionButton, 다음 버튼 | 위치 없으면 위치 선택으로 replace. 유형 확정 후 작성 폼 |
-| `/posts/write?type=companion` | CompanionPostForm | 날짜·시간·출발지·목적지·이동수단·인원·내용 |
-| `/posts/write?type=community` | CommunityPostForm | 제목·내용. 작성 성공 후 초안 삭제·캐시 무효화·홈 이동 |
-
-URL의 `type=accompany`는 과거 표기로 받아 `companion`으로 정규화한다. 내부 enum은 COMPANION/COMMUNITY다. 상세 URL의 type이 없으면 ID 전역 유일성 또는 유형 resolver 계약이 확인되기 전까지 두 API를 추측 호출하지 않고 목록으로 이동할 안내를 제공한다.
-
-상세 뒤로가기는 앱이 기록한 진입 경로(/ 또는 /posts)로 돌아간다. 외부 직접 진입은 /posts를 fallback으로 사용한다. 임의 query 문자열을 외부 이동 주소로 쓰지 않는다. 참여 성공 결과의 roomId로 `/chat/[roomId]`에 이동한다.
-
-### 서버 렌더링과 캐시
-
-페이지·레이아웃은 Server Component, 지도·폼·무한스크롤·모달 제어는 Client Component로 둔다. 상세의 공개 본문은 `use cache`와 태그를 적용하고, 개인별 권한·참여 가능 여부·인원은 별도 동적 조회로 분리한다. 공개 여부가 확인되지 않은 본문에 공유 캐시를 적용하지 않는다.
-
-`cacheComponents: true`를 전제로 범위를 명시한다. use cache만으로 백엔드 변경을 자동 감지하지 않는다. 변경 경로에서 태그 무효화를 호출해야 한다. `revalidateTag(tag, 'max')`는 stale-while-revalidate이며 Server Action의 `updateTag`는 즉시 만료가 필요한 경우 사용한다. ‘on-demand ISR’ 표현을 서버 본문 캐시와 명시적 무효화로 구체화한다. [Next.js use cache](https://nextjs.org/docs/app/api-reference/directives/use-cache), [revalidateTag](https://nextjs.org/docs/app/api-reference/functions/revalidateTag)
-
-댓글 첫 페이지는 요청별 서버 QueryClient로 prefetch하고 dehydrate/HydrationBoundary로 전달한다. 클라이언트 동일 key가 초기 데이터를 이어받아 이후 페이지 조회·댓글 등록 갱신을 담당한다. 서버 QueryClient를 사용자 요청 간 공유하지 않는다. 모달은 클라이언트 Query로 같은 데이터 계약을 사용한다. 서버 본문 캐시와 브라우저 Query 캐시는 별개이므로 mutation 후 각각 필요한 무효화를 수행한다.
-
-## 4. 표준 이름과 공통 계약
-
-| 기존 혼용 | 표준 이름 |
-|---|---|
-| AccompanyPin/DetailContent/Button/Skeleton | CompanionPin/CompanionDetailContent/CompanionButton/CompanionDetailSkeleton |
-| BottomModal | PostDetailModal |
-| Post/PostProps | PostItem/PostItemProps |
-| CompanionPost/CommunityPost | CompanionPostItem/CommunityPostItem |
-| RetryModal/RetryModalProps | RetryNotice/RetryNoticeProps |
-| Dropdown | Select |
-| TextArea | Textarea |
-| LocationPosition/MapCoordinate | MapCoordinate, coordinate prop |
-| SEED UI 호환성 설명 | Base UI와 프로젝트 토큰 재사용 |
-
-```ts
-type AsyncStatus = 'idle' | 'loading' | 'success' | 'error';
-type PostType = 'COMPANION' | 'COMMUNITY';
-type MapCoordinate = { latitude: number; longitude: number };
-type MapBounds = { southWest: MapCoordinate; northEast: MapCoordinate };
-type MapViewport = { center: MapCoordinate; level: number; bounds: MapBounds };
-type PostReference = { type: PostType; id: number };
-type DateValue = string; // 검증된 YYYY-MM-DD, 시간대 없는 달력 날짜
-type TimeValue = string; // 검증된 HH:mm, 24시간
-type LocationPermissionStatus = 'prompt' | 'requesting' | 'granted' | 'denied' | 'unavailable';
-type Place = { id: string; name: string; address: string; coordinate: MapCoordinate };
-type PostAuthor = { nickname: string; profileImageUrl: string | null };
-type BasePostSummary = { id: number; title: string; author: PostAuthor; distanceM: number };
-type CompanionPostSummary = BasePostSummary & {
-  type: 'COMPANION'; currentCount: number; capacity: number;
-  departureAt: string; isExpired: boolean;
-};
-type CommunityPostSummary = BasePostSummary & {
-  type: 'COMMUNITY'; commentCount: number; createdAt: string;
-};
-type PostSummary = CompanionPostSummary | CommunityPostSummary;
-type CompanionDetail = CompanionPostSummary & {
-  content: string; origin: Place; destination: Place; transport: string;
-  canJoin: boolean; joinDisabledReason: string | null;
-};
-type CommunityDetail = CommunityPostSummary & { content: string; location: Place };
-type CommentData = { id: number; author: PostAuthor; content: string; createdAt: string };
-type PinData = { postRef: PostReference; coordinate: MapCoordinate; label: string };
-type SelectOption<T extends string = string> = { value: T; label: React.ReactNode; disabled?: boolean };
-type TagItem = { id: string; label: string };
-type MenuItem = { id: string; label: string; disabled?: boolean };
-```
-
-타입은 FE 표시 모델 제안이다. 응답 DTO와 같은 모양이라고 가정하지 않는다. adapter에서 snake_case 변환·좌표 검증·누락값 처리를 수행한다. Place.id는 검색 제공자 ID 또는 좌표 선택의 임시 ID다. departureAt/createdAt은 시간대가 포함된 ISO 문자열로 정규화한다.
-
-모든 컴포넌트는 공통 `className?: string`을 지원하며 기본값은 없다. 최외곽 추가 스타일이며 아래 표에서는 반복 생략한다. ReactNode/ReactElement/Ref 등은 React 타입을 import한다. native 속성을 확장할 때 프로젝트가 재정의한 prop은 Omit한다.
-
-value를 받으면 제어형, defaultValue만 받으면 비제어형이다. 제어형에서는 대응 변경 callback이 필수다. null은 미선택, undefined는 prop 생략이다. open/defaultOpen과 snapPoint/defaultSnapPoint에도 같은 원칙을 적용하고 생명주기 중 제어 모드를 바꾸지 않는다. 잘못된 조합은 가능하면 TypeScript union으로 막는다.
-
-## 5. 컴포넌트별 Props와 내부 상태
-
-### BottomNav
-
-서비스 주요 메뉴의 하단 내비게이션.
-
-| Prop | 타입 | 필수·기본값 | 설명 |
-|---|---|---|---|
-| 추가 전용 Props 없음 | — | — | 공통 className 사용. 메뉴 경로는 앱 navigation 설정 |
-
-**내부 상태와 이벤트**
-
-선택 상태를 따로 저장하지 않고 usePathname에서 파생한다. trailing slash 정규화 후 /는 정확 일치, 다른 경로는 pathname === href 또는 pathname.startsWith(href + "/")로 비교한다. /posts 계열의 홈 강조는 명시적 경로 그룹으로 매핑한다. 이동은 Next Link가 담당한다.
-
-**예외·접근성·스타일**
-
-동시에 두 메뉴가 활성화되지 않도록 가장 구체적인 경로를 선택. aria-current와 nav label 제공. 하단 높이+safe area만큼 본문 여백.
-
-**Storybook·검증:** 홈·하위 경로·trailing slash·유사 prefix·키보드
-
-### Header
-
-제목·로고·액션을 배치하는 sticky 헤더.
-
-| Prop | 타입 | 필수·기본값 | 설명 |
-|---|---|---|---|
-| title | ReactNode | 선택, 없음 | 페이지 h1 제목 |
-| logo | ReactNode | 선택, 없음 | 브랜드 슬롯 |
-| leftSlot | ReactNode | 선택, 없음 | 뒤로가기 등 왼쪽 액션 |
-| rightSlot | ReactNode | 선택, 없음 | 오른쪽 보조 액션 |
-
-**내부 상태와 이벤트**
-
-내부 상태 없음. 이벤트는 슬롯 소유자 책임. 모든 슬롯이 비었을 때만 생략하며 rightSlot만 있어도 렌더링한다.
-
-**예외·접근성·스타일**
-
-높이/padding 토큰과 top:0 sticky. h1 중복 방지. 긴 제목은 말줄임하되 접근성 이름 유지.
-
-**Storybook·검증:** 제목·로고·각 슬롯 단독·빈 헤더·긴 제목
-
-### BackButton
-
-부모가 정한 뒤로가기 동작.
-
-| Prop | 타입 | 필수·기본값 | 설명 |
-|---|---|---|---|
-| onBack | () =&gt; void | 필수 | 검색 결과 닫기 또는 이전 화면 이동 |
-| label | string | 선택, 뒤로가기 | 접근성 이름 |
-| disabled | boolean | 선택, false | 연속 이동 차단 |
-
-**내부 상태와 이벤트**
-
-history를 자체 관리하지 않는다. 활성화 시 onBack 한 번 호출. 검색 열림 여부와 fallback 경로는 부모가 판단한다.
-
-**예외·접근성·스타일**
-
-Button type=button. 아이콘만 보여도 label 유지.
-
-**Storybook·검증:** 검색 닫기·일반 이동·disabled
-
-### Logo
-
-로고 크기와 비율.
-
-| Prop | 타입 | 필수·기본값 | 설명 |
-|---|---|---|---|
-| variant | 'full' &#124; 'symbol' | 선택, full | 워드마크/심볼 |
-| size | 'sm' &#124; 'md' &#124; 'lg' | 선택, md | 크기 토큰 |
-| href | string | 선택, 없음 | 있으면 링크 |
-| alt | string | 선택, 서비스 로고 | 대체 텍스트; 장식은 빈 문자열 |
-
-**내부 상태와 이벤트**
-
-상태 없음. href 유무에 따라 링크 또는 표시 전용으로 렌더링한다.
-
-**예외·접근성·스타일**
-
-링크에는 비어 있지 않은 accessible name. full 비율, symbol 정사각형, 공간 예약.
-
-**Storybook·검증:** variant·size·링크·장식
-
-### Avatar
-
-프로필 이미지와 fallback.
-
-| Prop | 타입 | 필수·기본값 | 설명 |
-|---|---|---|---|
-| src | string &#124; null | 선택, null | 이미지 URL; 없으면 fallback |
-| alt | string | 필수 | 사용자 식별 대체 텍스트 |
-| size | 'sm' &#124; 'md' &#124; 'lg' | 선택, md | 댓글/목록·기본·상세 강조 크기 |
-
-**내부 상태와 이벤트**
-
-Base UI가 idle→loading→loaded/error를 소유한다. src 변경 시 새 로드 상태로 전환한다. 별도 fetch 상태를 복제하지 않는다. 이미지 없음·실패는 fallback, 로딩 중에도 크기 유지.
-
-**예외·접근성·스타일**
-
-이미지 클릭은 부모 Menu trigger. 빈/오류 URL 처리.
-
-**Storybook·검증:** 정상·null·실패·src 교체·size
-
-### CommunityViewTabs
-
-커뮤니티/혼잡도 페이지 이동.
-
-| Prop | 타입 | 필수·기본값 | 설명 |
-|---|---|---|---|
-| value | 'community' &#124; 'congestion' | 필수 | URL에서 계산한 활성 화면 |
-
-**내부 상태와 이벤트**
-
-selected state 없음. /와 /congestion Link가 이동하고 URL 변경이 value를 갱신한다.
-
-**예외·접근성·스타일**
-
-서로 다른 페이지 이동이므로 nav/link와 aria-current 사용.
-
-**Storybook·검증:** 각 활성 화면·키보드
-
-### Menu
-
-프로필 trigger의 명령 메뉴.
-
-| Prop | 타입 | 필수·기본값 | 설명 |
-|---|---|---|---|
-| trigger | ReactElement | 필수 | 접근 가능한 버튼. Avatar는 그 내부 |
-| items | MenuItem[] | 필수 | 고유 id, label, 선택적 disabled |
-| onAction | (id: string) =&gt; void | 필수 | 부모의 명령 실행 |
-| open | boolean | 선택, 비제어 | 외부 열림 상태 |
-| defaultOpen | boolean | 선택, false | 비제어 초기 열림 |
-| onOpenChange | (open: boolean) =&gt; void | 제어형 필수 | 열림/닫힘 요청 |
-
-**내부 상태와 이벤트**
-
-Base UI가 open/highlight/focus를 관리한다. 명령 선택 후 닫고 trigger에 focus 복귀. 비동기 실행은 부모가 담당하고 items.disabled에 반영한다.
-
-**예외·접근성·스타일**
-
-빈 목록은 생략/잠금. id 중복 금지.
-
-**Storybook·검증:** Escape·방향키·disabled·빈 목록
-
-### Button
-
-Base UI 기반 액션 버튼.
-
-| Prop | 타입 | 필수·기본값 | 설명 |
-|---|---|---|---|
-| children | ReactNode | 필수 | 텍스트/아이콘 |
-| variant | 'primary' &#124; 'secondary' &#124; 'ghost' &#124; 'danger' | 선택, primary | 시각 위계 |
-| size | 'sm' &#124; 'md' &#124; 'lg' | 선택, md | 높이/padding |
-| loading | boolean | 선택, false | 진행 여부, 즉시 잠금 |
-| disabled | boolean | 선택, false | 실행 불가 |
-| type | 'button' &#124; 'submit' &#124; 'reset' | 선택, button | 폼 제출은 submit 명시 |
-| onClick | MouseEventHandler&lt;HTMLButtonElement&gt; | 선택, 없음 | 클릭. submit은 form에서 처리 |
-| aria-label | string | 아이콘 전용이면 필수 | 버튼 이름 |
-| 기타 native button Props | ComponentPropsWithoutRef&lt;'button'&gt;에서 재정의 Props 제외 | 선택 | name/form/onFocus 등 |
-| ref | Ref&lt;HTMLButtonElement&gt; | 선택, 없음 | 실제 button focus 참조 |
-
-**내부 상태와 이벤트**
-
-요청 상태는 부모 소유. effectiveDisabled=disabled||loading. 잠금과 aria-busy는 즉시 적용하고 spinner만 1초 지연. 완료/unmount 시 지연 timer 해제.
-
-**예외·접근성·스타일**
-
-label 공간·접근성 이름 유지. 이동은 Link.
-
-**Storybook·검증:** variant·size·focus·disabled·빠른 완료·중복 클릭
-
-### IconButton
-
-아이콘 액션의 Button wrapper.
-
-| Prop | 타입 | 필수·기본값 | 설명 |
-|---|---|---|---|
-| icon | ReactNode | 필수 | 장식 아이콘 |
-| label | string | 필수 | aria-label 매핑 |
-| Button 나머지 Props | children/aria-label 제외 | Button 기본값 | onClick/disabled/loading/type/size/variant/ref 전달 |
-
-**내부 상태와 이벤트**
-
-독립 상태 없음. 잠금·지연 spinner는 Button 규칙.
-
-**예외·접근성·스타일**
-
-정사각형 hit area. 아이콘 aria-hidden.
-
-**Storybook·검증:** label·키보드·loading
-
-### Text
-
-의미 태그와 타이포그래피.
-
-| Prop | 타입 | 필수·기본값 | 설명 |
-|---|---|---|---|
-| children | ReactNode | 필수 | 내용 |
-| as | 'p' &#124; 'span' &#124; 'h1' &#124; 'h2' &#124; 'h3' | 선택, p | 의미 태그 |
-| variant | 'body' &#124; 'caption' &#124; 'heading' | 선택, body | 글꼴 크기/두께 |
-| tone | 'default' &#124; 'muted' &#124; 'danger' | 선택, default | 색상 |
-
-**내부 상태와 이벤트**
-
-내부 상태 없음. as와 variant는 의미와 시각을 각각 결정한다.
-
-**예외·접근성·스타일**
-
-heading 순서·p 중첩 주의. 사용자 HTML 직접 주입 금지.
-
-**Storybook·검증:** 태그·긴 문장·tone
-
-### Badge
-
-짧은 상태 표시.
-
-| Prop | 타입 | 필수·기본값 | 설명 |
-|---|---|---|---|
-| children | ReactNode | 필수 | 짧은 문구 |
-| variant | 'neutral' &#124; 'primary' &#124; 'success' &#124; 'warning' &#124; 'danger' | 선택, neutral | 상태 색 |
-| size | 'sm' &#124; 'md' | 선택, sm | 크기 |
-| aria-label | string | 선택, 없음 | 축약 문구 보충 |
-
-**내부 상태와 이벤트**
-
-내부 상태 없음. 부모 데이터에서 표시 파생.
-
-**예외·접근성·스타일**
-
-빈 값 생략. 짧은 문구로 제한, 색 외 텍스트 제공.
-
-**Storybook·검증:** variant·size·빈 값·긴 문구
-
-### TagGroup
-
-게시글 속성 나열.
-
-| Prop | 타입 | 필수·기본값 | 설명 |
-|---|---|---|---|
-| items | TagItem[] | 필수 | 고유 id와 label |
-| label | string | 선택, 게시글 속성 | 목록 이름 |
-
-**내부 상태와 이벤트**
-
-상태 없음. 날짜·거리·인원은 부모 formatter에서 문자열로 만든다.
-
-**예외·접근성·스타일**
-
-빈 배열 생략, 중복 key 금지, 좁은 화면 wrap.
-
-**Storybook·검증:** 0/1/여러 항목·긴 태그
-
-### Map
-
-카카오 지도 본체와 overlay context. 빈 명세를 보완한다.
-
-| Prop | 타입 | 필수·기본값 | 설명 |
-|---|---|---|---|
-| center | MapCoordinate | 필수 | 지도 중심, 사용자 좌표와 별개 |
-| level | number | 선택, 3 | SDK 확대 수준 |
-| onViewportChange | (viewport: MapViewport) =&gt; void | 필수 | idle 시 center/level/bounds 통지 |
-| onReady | () =&gt; void | 선택, 없음 | 초기 생성 완료 |
-| onError | (error: Error) =&gt; void | 선택, 없음 | SDK 로딩/생성 실패 |
-| children | ReactNode | 선택, 없음 | 마커/핀 overlay |
-| aria-label | string | 선택, 주변 게시글 지도 | 지도 영역 이름 |
-
-**내부 상태와 이벤트**
-
-공유 loader는 idle→loading→ready/error. mapRef는 DOM mount와 SDK ready 이후 한 번 생성한다. listenerRef/ResizeObserver는 ref로 보관하며 store에 넣지 않는다. center/level 변경은 기존 인스턴스에 반영한다. 최초 유효 bounds와 drag·zoom·프로그램 이동 후 idle의 viewport를 부모로 올린다. 같은 값은 이동/통지 생략하여 반복 루프 방지. resize 시 relayout 후 중심 복구. unmount에서 이벤트 removeListener, observer disconnect, overlay 분리, 참조 해제. 존재 미확인 destroy API를 가정하지 않는다. Strict Mode 재마운트도 중복 listener 없이 동작. fetch는 부모 hook 책임.
-
-**예외·접근성·스타일**
-
-명시적 높이·relative container. 잘못된 좌표로 생성/이동 금지. SDK 실패는 RetryNotice로 전달. 숨김→표시·회전 처리. [Kakao Maps API](https://apis.map.kakao.com/web/documentation/)
-
-**Storybook·검증:** SDK 지연/실패·재시도·좌표 변경·drag/zoom·resize·cleanup
-
-### MyLocationMarker
-
-내 위치와 정확도 원.
-
-| Prop | 타입 | 필수·기본값 | 설명 |
-|---|---|---|---|
-| coordinate | MapCoordinate &#124; null | 필수 | null이면 숨김. 기존 position 통일 |
-| accuracy | number &#124; null | 선택, null | 미터 단위 정확도 반경 |
-| visible | boolean | 선택, true | 표시 여부 |
-
-**내부 상태와 이벤트**
-
-React 선택 상태 없음. Map context를 쓰는 overlay adapter hook이 markerRef/circleRef를 생성·갱신·해제한다. Map은 지도 본체만 소유한다. null/visible=false면 지도에서 분리.
-
-**예외·접근성·스타일**
-
-위도 -90..90, 경도 -180..180 유한값. 잘못된 accuracy는 원 생략. 권한 요청 안 함.
-
-**Storybook·검증:** 좌표 변경·null·숨김·정확도·invalid
-
-### MyLocationButton
-
-위치 조회와 지도 이동 요청.
-
-| Prop | 타입 | 필수·기본값 | 설명 |
-|---|---|---|---|
-| onLocate | () =&gt; void &#124; Promise&lt;void&gt; | 필수 | 위치 hook과 center 변경 |
-| status | AsyncStatus | 선택, idle | 조회 UI 상태 |
-| disabled | boolean | 선택, false | 사용 불가 |
-| aria-label | string | 선택, 내 위치로 이동 | 버튼 이름 |
-
-**내부 상태와 이벤트**
-
-위치·권한 상태 없음. 부모는 요청 직전 loading, finally에 복구. loading이면 즉시 중복 잠금. 성공 시 부모만 center 변경.
-
-**예외·접근성·스타일**
-
-권한 거부·환경 미지원·좌표 취득 실패 구분.
-
-**Storybook·검증:** idle·loading·성공·오류
-
-### CompanionPin
-
-COMPANION 지도 게시글 핀.
-
-| Prop | 타입 | 필수·기본값 | 설명 |
-|---|---|---|---|
-| pin | PinData | 필수 | postRef.type=COMPANION, id/좌표/label |
-| selected | boolean | 선택, false | 부모 postRef와 일치 여부 |
-| onSelect | (postRef: PostReference) =&gt; void | 필수 | 상세 선택 요청 |
-
-**내부 상태와 이벤트**
-
-선택은 부모 소유. overlay adapter가 DOM/SDK 참조와 listener 관리. 좌표 변경은 위치만 갱신. 클릭/키보드는 postRef만 전달. unmount 시 overlay와 listener 해제.
-
-**예외·접근성·스타일**
-
-유형을 모양/label로 구별. invalid 좌표 생략. 버튼 overlay의 키보드 focus. type:id key.
-
-**Storybook·검증:** 선택·좌표 변경·동일 ID 다른 타입·키보드·정리
-
-### CommunityPin
-
-COMMUNITY 지도 게시글 핀.
-
-| Prop | 타입 | 필수·기본값 | 설명 |
-|---|---|---|---|
-| pin | PinData | 필수 | postRef.type=COMMUNITY, id/좌표/label |
-| selected | boolean | 선택, false | 부모 postRef와 일치 여부 |
-| onSelect | (postRef: PostReference) =&gt; void | 필수 | 상세 선택 요청 |
-
-**내부 상태와 이벤트**
-
-선택은 부모 소유. overlay adapter가 DOM/SDK 참조와 listener 관리. 좌표 변경은 위치만 갱신. 클릭/키보드는 postRef만 전달. unmount 시 overlay와 listener 해제.
-
-**예외·접근성·스타일**
-
-유형을 모양/label로 구별. invalid 좌표 생략. 버튼 overlay의 키보드 focus. type:id key.
-
-**Storybook·검증:** 선택·좌표 변경·동일 ID 다른 타입·키보드·정리
-
-### LocationPickerPin
-
-화면 중앙의 위치 선택 핀.
-
-| Prop | 타입 | 필수·기본값 | 설명 |
-|---|---|---|---|
-| isMoving | boolean | 선택, false | 지도 이동 중 표현 |
-| label | string | 선택, 선택할 위치 | 보조 설명 |
-
-**내부 상태와 이벤트**
-
-좌표 상태 없음. Map 중심은 부모 소유. 이 핀은 고정 CSS overlay이며 SDK Marker가 아니다.
-
-**예외·접근성·스타일**
-
-pointer-events:none. 선택 주소는 별도 읽을 수 있는 Text 영역.
-
-**Storybook·검증:** 정지·drag·safe area
-
-### SearchLocationInput
-
-검색 입력과 뒤로가기.
-
-| Prop | 타입 | 필수·기본값 | 설명 |
-|---|---|---|---|
-| value | string | 필수 | 검색 문자열 |
-| onValueChange | (value: string) =&gt; void | 필수 | 입력 변경 |
-| onSearch | (query: string) =&gt; void | 필수 | Enter/검색 버튼 확정 |
-| onBack | () =&gt; void | 필수 | 결과 닫기/이전 이동 |
-| loading | boolean | 선택, false | 검색 중복 제출 잠금 |
-| placeholder | string | 선택, 장소를 검색해 주세요 | 입력 힌트 |
-
-**내부 상태와 이벤트**
-
-입력값은 부모 소유. composition ref만 내부 관리. 입력마다 검색하지 않는다. form submit 한 경로에서 trim 후 공백 아니면 onSearch. 부모 검색 hook이 request sequence로 이전 응답 무시.
-
-**예외·접근성·스타일**
-
-한글 조합 Enter 중복 방지. BackButton/Input/검색 Button 조합.
-
-**Storybook·검증:** Enter·버튼·공백·IME·경쟁 응답
-
-### LocationList
-
-장소 검색 결과.
-
-| Prop | 타입 | 필수·기본값 | 설명 |
-|---|---|---|---|
-| places | Place[] | 필수 | 정규화 결과 |
-| status | AsyncStatus | 필수 | 초기/검색중/성공/오류 |
-| selectedId | string &#124; null | 선택, null | 선택 강조 |
-| onSelect | (place: Place) =&gt; void | 필수 | 지도 위치 이동/선택 |
-| onRetry | () =&gt; void | 선택, 없음 | 실패 검색 재시도 |
-| errorMessage | string | 선택, 없음 | 오류 안내 |
-
-**내부 상태와 이벤트**
-
-데이터 복제 없음. idle 안내, loading 지연 표시, success 빈 배열은 결과 없음, error 재시도. 부모가 항목 선택 후 center/선택 위치 갱신하고 목록 닫기.
-
-**예외·접근성·스타일**
-
-ul/li 버튼 목록. 이전 query 응답이 현재 결과를 덮지 않게 부모가 차단.
-
-**Storybook·검증:** 초기·성공·빈 결과·실패
-
-### LocationItem
-
-장소 한 항목.
-
-| Prop | 타입 | 필수·기본값 | 설명 |
-|---|---|---|---|
-| place | Place | 필수 | 장소명/주소/좌표 |
-| selected | boolean | 선택, false | 선택 여부 |
-| onSelect | (place: Place) =&gt; void | 필수 | 선택 요청 |
-
-**내부 상태와 이벤트**
-
-내부 상태 없음. 지도/API 직접 호출 없이 place 전달.
-
-**예외·접근성·스타일**
-
-긴 주소 줄바꿈. 버튼 이름에 장소·주소. 잘못된 좌표는 adapter 제외.
-
-**Storybook·검증:** 긴 주소·선택·키보드
-
-### BottomSheet
-
-주변 목록을 담는 하단 Drawer.
-
-| Prop | 타입 | 필수·기본값 | 설명 |
-|---|---|---|---|
-| open | boolean | 선택, 비제어 | 외부 열림 상태 |
-| defaultOpen | boolean | 선택, false | 비제어 초기 상태 |
-| onOpenChange | (open: boolean) =&gt; void | 제어형 필수 | 열림/닫힘 요청 |
-| snapPoints | (number &#124; string)[] | 선택, ["240px", 1] | 숫자는 viewport 비율, 문자열은 지원 CSS 길이 |
-| snapPoint | number &#124; string &#124; null | 선택, 비제어 | 현재 높이 |
-| defaultSnapPoint | number &#124; string &#124; null | 선택, 240px | 초기 높이; custom snapPoints면 유효값 함께 지정 |
-| onSnapPointChange | (point: number &#124; string &#124; null) =&gt; void | 높이 제어형 필수 | 확정 높이 통지 |
-| modal | boolean | 선택, false | 지도 병행은 false, 배경 차단 필요 시 true |
-| title | ReactNode | 필수 | Drawer 제목 |
-| description | ReactNode | 선택, 없음 | 보조 설명 |
-| children | ReactNode | 필수 | PostList 등 |
-| showViewAllButton | boolean | 선택, false | 전체보기 표시 |
-| onViewAll | () =&gt; void | 전체보기 표시 시 필수 | 목록 페이지 이동 요청 |
-
-**내부 상태와 이벤트**
-
-제어형 open/snap은 부모/store 단일 소유. 비제어만 Base UI가 소유. drag 중 진행값을 매 프레임 store에 저장하지 않고 확정 snap만 전달한다. 전체보기는 높이 변경과 별개 이동 이벤트.
-
-**예외·접근성·스타일**
-
-홈 modal=false에서는 지도 입력 유지, backdrop/body lock/focus trap 강제하지 않음. true에서만 배경 차단. Escape/swipe 닫기 지원. handle은 닫기 버튼 아님. 빈/유효하지 않은 snap 설정 거부. 내부 scroll과 safe area. [Base UI Drawer](https://base-ui.com/react/components/drawer)
-
-**Storybook·검증:** 부분 열림·snap 전환·전체보기·Escape/swipe·지도 병행
-
-### PostDetailModal
-
-지도 위에 떠 있는 비모달 상세 미리보기 패널. BottomModal 표준화.
-
-| Prop | 타입 | 필수·기본값 | 설명 |
-|---|---|---|---|
-| open | boolean | 필수 | postRef != null에서 파생 |
-| onOpenChange | (open: boolean) =&gt; void | 필수 | 닫기는 false |
-| onViewDetail | () =&gt; void | 필수 | 유형 포함 상세 URL로 이동 |
-| title | ReactNode | 필수 | 패널 접근성 제목, 보완 추가 |
-| children | ReactNode | 필수 | 상세 컨테이너/상태 UI |
-
-**내부 상태와 이벤트**
-
-완전 제어형. 닫기/Escape는 false 요청. 데이터 조회는 부모. postRef 변경 시 부모가 해당 데이터로 교체한다. 닫을 때 focus가 패널 내부라면 원래 선택 trigger로 복귀.
-
-**예외·접근성·스타일**
-
-지도 조작 가능한 region으로 제안. aria-modal/focus trap/backdrop 미사용. 닫기·상세 버튼 상시 노출. BottomNav 위 여백/safe area. 실제 modal 여부는 디자인 합의 항목.
-
-**Storybook·검증:** 닫기·이동·긴 내용·A→B·focus
-
-### PostList
-
-게시글 목록과 조회 상태.
-
-| Prop | 타입 | 필수·기본값 | 설명 |
-|---|---|---|---|
-| posts | PostSummary[] | 필수 | 페이지를 펼친 캐시 목록 |
-| status | AsyncStatus | 필수 | 초기 조회 상태 |
-| errorMessage | string | 선택, 없음 | 초기/갱신 오류 |
-| hasNextPage | boolean | 선택, false | 추가 페이지 존재 |
-| isFetchingNextPage | boolean | 선택, false | 추가 조회 중 |
-| nextPageError | string | 선택, 없음 | 추가 조회 오류 |
-| onPostSelect | (post: PostSummary) =&gt; void | 선택, 없음 | 모달/상세 선택 |
-| onRetry | () =&gt; void | 선택, 없음 | 조회 재시도 |
-| onLoadMore | () =&gt; void | 선택, 없음 | 다음 cursor 요청 |
-
-**내부 상태와 이벤트**
-
-데이터 state 없음. 캐시 목록이 있으면 refetch 실패에도 유지+오류 안내. 데이터 없을 때만 초기 skeleton/오류로 대체. success 빈 배열은 empty. 목록 hook의 IntersectionObserver는 실제 scroll root를 사용하고 cleanup. hasNextPage && !isFetchingNextPage이고 추가 오류가 없을 때만 자동 조회. 실패 후 자동 반복을 멈추고 재시도 버튼 사용.
-
-**예외·접근성·스타일**
-
-type:id key. onPostSelect 없으면 읽기 전용. 추가 실패가 전체 목록을 지우지 않음.
-
-**Storybook·검증:** 초기·empty·갱신 실패·추가 실패·끝 페이지·ID 충돌
-
-### PostItem
-
-유형별 목록 항목 분기.
-
-| Prop | 타입 | 필수·기본값 | 설명 |
-|---|---|---|---|
-| post | PostSummary | 필수 | discriminated union |
-| onSelect | (post: PostSummary) =&gt; void | 선택, 없음 | 항목 선택 |
-
-**내부 상태와 이벤트**
-
-상태 없음. type에 따라 CompanionPostItem/CommunityPostItem 렌더. 이벤트 없으면 읽기 전용.
-
-**예외·접근성·스타일**
-
-PostList는 ul, PostItem은 li 소유. 하위 유형 항목에서 li 중첩 금지.
-
-**Storybook·검증:** 두 유형·긴 제목·읽기 전용
-
-### CompanionPostItem
-
-Avatar·제목·TagGroup으로 출발시각·인원/정원·만료 표시.
-
-| Prop | 타입 | 필수·기본값 | 설명 |
-|---|---|---|---|
-| post | CompanionPostSummary | 필수 | 유형별 요약 |
-| onSelect | (post: CompanionPostSummary) =&gt; void | 선택, 없음 | 상위 선택 이벤트 |
-
-**내부 상태와 이벤트**
-
-상태 없음. 공통 formatter로 표시 파생. API 상세 조회 안 함.
-
-**예외·접근성·스타일**
-
-0인 수치를 숨기지 않음. 만료는 텍스트도 제공. 제목 한 줄 clamp, 버튼 중첩 금지.
-
-**Storybook·검증:** 0개·긴 제목·이미지 실패
-
-### CommunityPostItem
-
-Avatar·제목·TagGroup으로 작성시각·댓글 수 표시.
-
-| Prop | 타입 | 필수·기본값 | 설명 |
-|---|---|---|---|
-| post | CommunityPostSummary | 필수 | 유형별 요약 |
-| onSelect | (post: CommunityPostSummary) =&gt; void | 선택, 없음 | 상위 선택 이벤트 |
-
-**내부 상태와 이벤트**
-
-상태 없음. 공통 formatter로 표시 파생. API 상세 조회 안 함.
-
-**예외·접근성·스타일**
-
-0인 수치를 숨기지 않음. 만료는 텍스트도 제공. 제목 한 줄 clamp, 버튼 중첩 금지.
-
-**Storybook·검증:** 0개·긴 제목·이미지 실패
-
-### CompanionDetailContent
-
-동행 성공 데이터 표시. 초기 로딩/실패는 상위 컨테이너.
-
-| Prop | 타입 | 필수·기본값 | 설명 |
-|---|---|---|---|
-| post | CompanionDetail | 필수 | 본문·출발/목적지·transport·canJoin/불가 이유 |
-| headingLevel | 2 &#124; 3 | 선택, 2 | 제목 계층 |
-| onJoin | () =&gt; Promise&lt;void&gt; | 필수 | 부모 참여 요청 |
-| joinStatus | AsyncStatus | 선택, idle | 참여 요청 상태 |
-
-**내부 상태와 이벤트**
-
-내부 서버 상태 없음. !canJoin 또는 loading이면 참여 잠금. 성공을 추측해 인원 증가시키지 않는다. 부모가 성공 후 캐시 갱신·이동. 마감/만료 오류는 재조회 후 불가 이유 반영.
-
-**예외·접근성·스타일**
-
-긴 본문 줄바꿈, 사용자 HTML 직접 주입 금지. 삭제/권한 오류는 가짜 post로 렌더링 안 함.
-
-**Storybook·검증:** 정상·마감·참여중·실패·긴 본문
-
-### CommunityDetailContent
-
-커뮤니티 본문과 댓글 슬롯. 성공 데이터 전용.
-
-| Prop | 타입 | 필수·기본값 | 설명 |
-|---|---|---|---|
-| post | CommunityDetail | 필수 | 본문·위치·작성자 |
-| headingLevel | 2 &#124; 3 | 선택, 2 | 제목 계층 |
-| commentsSlot | ReactNode | 필수 | CommentList 조회 컨테이너 |
-| commentFormSlot | ReactNode | 필수 | CommentForm 또는 권한 안내 |
-
-**내부 상태와 이벤트**
-
-상태 없음. 댓글 조회/mutation은 슬롯 컨테이너 소유. 댓글 실패가 본문을 가리지 않음.
-
-**예외·접근성·스타일**
-
-공통 formatter와 텍스트 렌더링. 초기 로딩/오류는 부모 분기.
-
-**Storybook·검증:** 긴 본문·댓글 로딩·권한 제한
-
-### CommentList
-
-댓글 cursor 목록.
-
-| Prop | 타입 | 필수·기본값 | 설명 |
-|---|---|---|---|
-| comments | CommentData[] | 필수 | 펼친 댓글 목록 |
-| status | AsyncStatus | 필수 | 초기 조회 상태 |
-| hasNextPage | boolean | 선택, false | 추가 댓글 |
-| isFetchingNextPage | boolean | 선택, false | 추가 조회 중 |
-| errorMessage | string | 선택, 없음 | 초기/갱신 오류 |
-| nextPageError | string | 선택, 없음 | 다음 페이지 오류 |
-| onRetry | () =&gt; void | 선택, 없음 | 조회 재시도 |
-| onLoadMore | () =&gt; void | 선택, 없음 | 다음 댓글 요청 |
-
-**내부 상태와 이벤트**
-
-PostList의 데이터 유지·pagination 규칙 적용. 댓글을 내부 state에 복제하지 않는다. 대상 변경 시 이전 게시글 댓글을 placeholder로 보여주지 않는다.
-
-**예외·접근성·스타일**
-
-댓글 id key. empty와 오류 구분.
-
-**Storybook·검증:** SSR 초기값·0개·추가 실패·등록 후 갱신·대상 변경
-
-### CommentItem
-
-댓글 작성자·내용·시각.
-
-| Prop | 타입 | 필수·기본값 | 설명 |
-|---|---|---|---|
-| comment | CommentData | 필수 | id/author/content/createdAt |
-
-**내부 상태와 이벤트**
-
-상태 없음. Avatar/Text 조합. 편집·삭제 기능은 새로 추가하지 않는다.
-
-**예외·접근성·스타일**
-
-time dateTime 제공. 긴 문자열 줄바꿈, HTML 주입 금지.
-
-**Storybook·검증:** 긴 댓글·프로필 없음·시각
-
-### CommentForm
-
-댓글 RHF 상태·검증·제출.
-
-| Prop | 타입 | 필수·기본값 | 설명 |
-|---|---|---|---|
-| postRef | PostReference | 필수 | COMMUNITY만 허용; 대상 바뀌면 reset |
-| onSubmit | (content: string) =&gt; Promise&lt;void&gt; | 필수 | 성공 resolve/실패 reject하는 mutation adapter |
-| maxLength | number | 필수 | 합의한 길이. 원문의 300은 예시 |
-| disabled | boolean | 선택, false | 권한/게시글 상태 잠금 |
-
-**내부 상태와 이벤트**
-
-RHF 값/errors/isSubmitting 소유. 최초 제출 후 수정 시 재검증. 성공 resolve에만 입력 reset, 실패는 유지. 제출 중 입력과 버튼 잠금. 대상 key 변경 시 이전 완료가 새 폼을 reset하지 않도록 key로 분리하거나 request target 검사.
-
-**예외·접근성·스타일**
-
-공백 검증은 도메인 schema. IME Enter 제출 방지. 서버 필드 오류는 setError, 일반 오류는 mutation adapter에서 Toast 한 번.
-
-**Storybook·검증:** 공백·길이·성공 reset·실패 유지·IME·대상 전환
-
-### CommentInput
-
-댓글 InputField wrapper.
-
-| Prop | 타입 | 필수·기본값 | 설명 |
-|---|---|---|---|
-| value | string | 필수 | RHF 값 |
-| onValueChange | (value: string) =&gt; void | 필수 | RHF onChange |
-| onBlur | FocusEventHandler&lt;HTMLInputElement&gt; | 선택, 없음 | touched 처리 |
-| ref | Ref&lt;HTMLInputElement&gt; | 선택, 없음 | RHF focus |
-| errorMessage | ReactNode | 선택, 없음 | 필드 오류 |
-| maxLength | number | 필수 | 댓글 상한 |
-| disabled | boolean | 선택, false | 잠금 |
-
-**내부 상태와 이벤트**
-
-자체 value 없음. InputField에 댓글 label과 RHF 이벤트 전달.
-
-**예외·접근성·스타일**
-
-aria-invalid/describedby 연결. 제출은 form만 수행.
-
-**Storybook·검증:** 오류·disabled·focus
-
-### CommentSubmitButton
-
-댓글 submit 버튼.
-
-| Prop | 타입 | 필수·기본값 | 설명 |
-|---|---|---|---|
-| loading | boolean | 선택, false | RHF isSubmitting |
-| disabled | boolean | 선택, false | 권한 등 잠금 |
-
-**내부 상태와 이벤트**
-
-상태 없음. Button type=submit으로 단일 제출 경로.
-
-**예외·접근성·스타일**
-
-onClick에서 제출 함수를 중복 호출하지 않음. 초기 isValid만으로 항상 막지 않고 제출 검증에서 오류 설명.
-
-**Storybook·검증:** 제출·중복 차단·지연 spinner
-
-### Input
-
-단일 행 입력 primitive. label/오류 layout은 InputField.
-
-| Prop | 타입 | 필수·기본값 | 설명 |
-|---|---|---|---|
-| value | string | 필수 | null 대신 빈 문자열 |
-| onValueChange | (value: string) =&gt; void | 필수 | 변경 문자열 |
-| size | 'sm' &#124; 'md' &#124; 'lg' | 선택, md | 시각 크기, native size와 구별 |
-| name / id | string | 각각 선택, 없음 | 폼 이름/label ID |
-| placeholder | string | 선택, 없음 | 힌트, label 대체 불가 |
-| disabled | boolean | 선택, false | 입력/focus 차단 |
-| readOnly | boolean | 선택, false | 수정만 금지 |
-| maxLength | number | 선택, 없음 | 도메인 길이 상한 |
-| onBlur | FocusEventHandler&lt;HTMLInputElement&gt; | 선택, 없음 | touched |
-| ref | Ref&lt;HTMLInputElement&gt; | 선택, 없음 | RHF focus |
-| 기타 native input Props | value/defaultValue/onChange/size/className 제외 | 선택 | type/required/autoComplete/aria-* 등 |
-
-**내부 상태와 이벤트**
-
-값은 부모 소유. focus/composition은 primitive/DOM 상태이며 값 복제 안 함. trim·금칙어·검증은 도메인 책임. 원문 여분 중괄호 교정.
-
-**예외·접근성·스타일**
-
-label 또는 aria-label 필수. 고정 높이/focus 스타일.
-
-**Storybook·검증:** 빈 값·size·readOnly·disabled·IME·ref
-
-### InputField
-
-Base UI Field + Input.
-
-| Prop | 타입 | 필수·기본값 | 설명 |
-|---|---|---|---|
-| Input의 모든 Props | InputProps | Input과 동일 | value/onValueChange 필수. ref는 실제 input |
-| label | ReactNode | 필수 | 접근성 이름 |
-| description | ReactNode | 선택, 없음 | 안내 |
-| errorMessage | ReactNode | 선택, 없음 | 오류, description보다 표시 우선 |
-| inputClassName | string | 선택, 없음 | 실제 input 스타일 |
-
-**내부 상태와 이벤트**
-
-검증/value state 없음. errorMessage로 invalid 파생. description/error 동시 prop 전달은 허용하되 오류만 표시하고 해제 시 안내 복귀. 안정적 ID로 label·메시지 연결.
-
-**예외·접근성·스타일**
-
-className은 wrapper, inputClassName은 control. 원문의 동시 전달 예시와 금지 설명 충돌 해소.
-
-**Storybook·검증:** 안내·오류·동시 전달·오류 해제·ref
-
-### Textarea
-
-여러 줄 입력. TextArea 이름 통일.
-
-| Prop | 타입 | 필수·기본값 | 설명 |
-|---|---|---|---|
-| value | string | 필수 | 현재 내용 |
-| onValueChange | (value: string) =&gt; void | 필수 | 변경 문자열 |
-| label | ReactNode | 필수 | 이름 |
-| errorMessage | ReactNode | 선택, 없음 | 필드 오류 |
-| rows | number | 선택, 5 | 최소 표시 줄 |
-| maxLength | number | 선택, 없음 | 도메인 상한 |
-| disabled | boolean | 선택, false | 잠금 |
-| readOnly | boolean | 선택, false | 수정 금지 |
-| placeholder | string | 선택, 없음 | 안내 |
-| name / id | string | 각각 선택, 없음 | 폼 이름/label ID |
-| onBlur | FocusEventHandler&lt;HTMLTextAreaElement&gt; | 선택, 없음 | touched |
-| ref | Ref&lt;HTMLTextAreaElement&gt; | 선택, 없음 | focus |
-
-**내부 상태와 이벤트**
-
-값/오류 부모 소유. Enter는 줄바꿈. 문자 수는 값에서 파생.
-
-**예외·접근성·스타일**
-
-label/error 연결, 서버와 길이 단위 합의. 긴 URL 줄바꿈.
-
-**Storybook·검증:** 줄바꿈·IME·경계·disabled·오류
-
-### Select
-
-폼 값 선택 Base UI wrapper.
-
-| Prop | 타입 | 필수·기본값 | 설명 |
-|---|---|---|---|
-| label | ReactNode | 필수 | 입력 이름 |
-| options | SelectOption&lt;T&gt;[] | 필수 | 고유 value/label/disabled |
-| value | T &#124; null | 필수 | 선택값, null은 미선택 |
-| onValueChange | (value: T &#124; null) =&gt; void | 필수 | 부모/RHF 변경 |
-| placeholder | ReactNode | 선택, 선택해 주세요 | 미선택 안내 |
-| disabled | boolean | 선택, false | 전체 잠금 |
-| name | string | 선택, 없음 | 폼 이름 |
-| onBlur | () =&gt; void | 선택, 없음 | RHF touched |
-| ref | Ref&lt;HTMLButtonElement&gt; | 선택, 없음 | trigger focus |
-| errorMessage | ReactNode | 선택, 없음 | 필드 오류 |
-
-**내부 상태와 이벤트**
-
-value 외부 소유, open/highlight/focus는 Base UI. options 변경으로 현재 값이 사라지면 invalid/placeholder이며 첫 항목으로 몰래 바꾸지 않음.
-
-**예외·접근성·스타일**
-
-T는 string. 정원 옵션은 제출 시 검증 후 정수 변환. 빈 옵션 trigger 잠금. label/error 연결.
-
-**Storybook·검증:** 선택·방향키·disabled option·options 변경·오류
-
-### InputButton
-
-선택기를 여는 공통 trigger.
-
-| Prop | 타입 | 필수·기본값 | 설명 |
-|---|---|---|---|
-| label | string | 필수 | 입력 이름 |
-| valueText | string | 선택, 빈 문자열 | 확정값 표시 |
-| placeholder | string | 선택, 선택해 주세요 | 미선택 문구 |
-| onClick | () =&gt; void | 필수 | 선택기 열기 |
-| disabled | boolean | 선택, false | 잠금 |
-| expanded | boolean | 선택, false | 패널 열림 |
-| controls | string | 선택, 없음 | 패널 ID |
-| errorMessage | string | 선택, 없음 | 필드 오류 |
-
-**내부 상태와 이벤트**
-
-value/open 소유 안 함. 부모가 format하고 클릭은 panel owner로 전달.
-
-**예외·접근성·스타일**
-
-type=button, aria-expanded/controls, 오류 설명 연결.
-
-**Storybook·검증:** 미선택·선택·열림·오류
-
-### DateInputButton
-
-날짜 선택기의 InputButton wrapper.
-
-| Prop | 타입 | 필수·기본값 | 설명 |
-|---|---|---|---|
-| InputButton 모든 Props | InputButtonProps | 동일 | label/valueText/onClick/expanded/controls/disabled/errorMessage 전달 |
-
-**내부 상태와 이벤트**
-
-내부 상태 없음. 선택값과 열림은 상위 선택기 소유.
-
-**예외·접근성·스타일**
-
-trigger는 하나만 렌더링. DatePicker/TimePicker 내부 trigger와 중복 배치 금지.
-
-**Storybook·검증:** 미선택·선택·열림·disabled
-
-### TimeInputButton
-
-시간 선택기의 InputButton wrapper.
-
-| Prop | 타입 | 필수·기본값 | 설명 |
-|---|---|---|---|
-| InputButton 모든 Props | InputButtonProps | 동일 | label/valueText/onClick/expanded/controls/disabled/errorMessage 전달 |
-
-**내부 상태와 이벤트**
-
-내부 상태 없음. 선택값과 열림은 상위 선택기 소유.
-
-**예외·접근성·스타일**
-
-trigger는 하나만 렌더링. DatePicker/TimePicker 내부 trigger와 중복 배치 금지.
-
-**Storybook·검증:** 미선택·선택·열림·disabled
-
-### LocationInputButton
-
-장소 선택기의 InputButton wrapper.
-
-| Prop | 타입 | 필수·기본값 | 설명 |
-|---|---|---|---|
-| InputButton 모든 Props | InputButtonProps | 동일 | label/valueText/onClick/expanded/controls/disabled/errorMessage 전달 |
-
-**내부 상태와 이벤트**
-
-내부 상태 없음. 선택값과 열림은 상위 선택기 소유.
-
-**예외·접근성·스타일**
-
-trigger는 하나만 렌더링. DatePicker/TimePicker 내부 trigger와 중복 배치 금지.
-
-**Storybook·검증:** 미선택·선택·열림·disabled
-
-### DatePicker
-
-단일 날짜 선택. DateInputButton을 내부 trigger로 사용.
-
-| Prop | 타입 | 필수·기본값 | 설명 |
-|---|---|---|---|
-| value | DateValue &#124; null | 선택, 비제어 | 현재 날짜 |
-| defaultValue | DateValue &#124; null | 선택, null | 비제어 초기 날짜 |
-| onValueChange | (value: DateValue &#124; null) =&gt; void | 제어형 필수 | 유효 날짜 확정/비우기 |
-| min / max | DateValue | 각각 선택, 없음 | 포함 최소/최대 날짜 |
-| disabled | boolean | 선택, false | 선택 금지 |
-| placeholder | string | 선택, 날짜를 선택해 주세요 | 안내 |
-| locale | string | 선택, ko-KR | 표시 언어 |
-| label | string | 선택, 출발 날짜 | 접근성 이름 |
-| onBlur | () =&gt; void | 선택, 없음 | RHF touched |
-| ref | Ref&lt;HTMLButtonElement&gt; | 선택, 없음 | trigger focus |
-| errorMessage | string | 선택, 없음 | 폼 오류 |
-
-**내부 상태와 이벤트**
-
-내부 open=false, visibleMonth, focusedDate, viewMode(day/yearMonth). 선택값은 제어 여부에 따름. 최초 open은 유효한 선택 날짜의 월, 없으면 오늘을 범위에 보정한 월. 날짜 확정 시 callback 후 닫기. Escape는 선택 변경 없이 닫기. 년/월 클릭은 휠 화면으로 전환하며 탐색 월과 확정 날짜를 분리한다.
-
-**예외·접근성·스타일**
-
-실제 날짜·윤년·min<=max 검증. invalid prop은 오류 안내, 조용한 날짜 변경 금지. UTC 변환으로 날짜 밀림 방지. 방향키/월 이동/focus 복귀·휠의 키보드 대체.
-
-**Storybook·검증:** 선택 월·오늘·윤년·범위·invalid·년월·controlled reset
-
-### TimePicker
-
-24시간 HH:mm 선택. TimeInputButton trigger.
-
-| Prop | 타입 | 필수·기본값 | 설명 |
-|---|---|---|---|
-| value | TimeValue &#124; null | 선택, 비제어 | 확정 시간 |
-| defaultValue | TimeValue &#124; null | 선택, null | 비제어 초기값 |
-| onValueChange | (value: TimeValue &#124; null) =&gt; void | 제어형 필수 | 유효 시간 확정 |
-| min / max | TimeValue | 각각 선택, 00:00 / 23:59 | 포함 범위 |
-| step | number | 선택, 30 | 분 간격, 1–1440 양의 정수 |
-| disabled | boolean | 선택, false | 선택 금지 |
-| placeholder | string | 선택, 시간을 선택해 주세요 | 안내 |
-| label | string | 선택, 출발 시간 | 접근성 이름 |
-| onBlur | () =&gt; void | 선택, 없음 | RHF touched |
-| ref | Ref&lt;HTMLButtonElement&gt; | 선택, 없음 | trigger focus |
-| errorMessage | string | 선택, 없음 | 폼 오류 |
-
-**내부 상태와 이벤트**
-
-내부 open/highlightedTime, 직접 입력이 있으면 inputText/parseError 소유. 00:00 기준 step 후보를 만들고 min/max로 필터. highlight 이동은 값 확정이 아님. 유효 선택/입력 확정만 callback. Escape는 임시 입력을 확정값으로 복구.
-
-**예외·접근성·스타일**
-
-24:00·분60·step=0/NaN·min>max 거부. 자정 넘는 범위 자동 해석 금지. step 불일치를 조용히 반올림하지 않음. 날짜 결합 후 과거 출발 검증은 부모 schema.
-
-**Storybook·검증:** 15/30분·범위·invalid·step0·취소·날짜 변경
-
-### CommunityButton
-
-COMMUNITY 유형 선택 카드.
-
-| Prop | 타입 | 필수·기본값 | 설명 |
-|---|---|---|---|
-| selected | boolean | 필수 | 선택 여부 |
-| onSelect | () =&gt; void | 필수 | 해당 유형 선택 요청 |
-| disabled | boolean | 선택, false | 선택 금지 |
-
-**내부 상태와 이벤트**
-
-selected는 부모 단일 type에서 파생해 상호 배타적이다. 클릭은 임시 선택, 다음 버튼 확정 시 draft.setType 호출.
-
-**예외·접근성·스타일**
-
-라디오 그룹 의미/방향키 탐색 제공. 카드 안 버튼 중첩 금지.
-
-**Storybook·검증:** 각 선택·상호 배타·키보드
-
-### CompanionButton
-
-COMPANION 유형 선택 카드.
-
-| Prop | 타입 | 필수·기본값 | 설명 |
-|---|---|---|---|
-| selected | boolean | 필수 | 선택 여부 |
-| onSelect | () =&gt; void | 필수 | 해당 유형 선택 요청 |
-| disabled | boolean | 선택, false | 선택 금지 |
-
-**내부 상태와 이벤트**
-
-selected는 부모 단일 type에서 파생해 상호 배타적이다. 클릭은 임시 선택, 다음 버튼 확정 시 draft.setType 호출.
-
-**예외·접근성·스타일**
-
-라디오 그룹 의미/방향키 탐색 제공. 카드 안 버튼 중첩 금지.
-
-**Storybook·검증:** 각 선택·상호 배타·키보드
-
-### CreatePostFloatingButton
-
-작성 화면 이동 링크. 기존 이름 유지.
-
-| Prop | 타입 | 필수·기본값 | 설명 |
-|---|---|---|---|
-| href | string | 선택, /posts/write/location | 작성 진입 경로 |
-| label | string | 선택, 게시글 작성 | 접근성 이름 |
-
-**내부 상태와 이벤트**
-
-내부 상태 없음. 실제 DOM은 Next Link. 로그인 요구는 라우트 guard.
-
-**예외·접근성·스타일**
-
-하단 nav/시트와 겹치지 않도록 위치 토큰과 safe area. 버튼/링크 중첩 금지.
-
-**Storybook·검증:** 이동·키보드·모바일
-
-### CommunityPostForm
-
-COMMUNITY 작성 폼 컨테이너. 원문 페이지의 폼 책임을 명시한 보완 컴포넌트.
-
-| Prop | 타입 | 필수·기본값 | 설명 |
-|---|---|---|---|
-| initialDraft | PostDraft | 필수 | rehydration 완료 후 해당 유형 초안 |
-| onSaveDraft | (draft: PostDraft) =&gt; void | 필수 | 입력 스냅샷 저장 |
-| onSubmit | (draft: PostDraft) =&gt; Promise&lt;void&gt; | 필수 | 성공 resolve/실패 reject |
-| rules | PostValidationRules | 필수 | 확정한 길이/인원/시각 정책 |
-| onBack | () =&gt; void | 필수 | 초안 저장 후 유형 선택 이동 |
-
-**내부 상태와 이벤트**
-
-RHF가 values/errors/isSubmitting/dirtyFields 소유. 초기 복원은 한 번 reset. draft 저장 이벤트가 RHF reset을 다시 유발하지 않음. Controller로 입력 UI 연결. 값 변경/뒤로가기 전 마지막 스냅샷 저장. submit Promise를 await해 잠금 유지. 실패는 초안 유지·필드 오류 또는 일반 오류. 성공 후 캐시/초안 정리·이동은 부모.
-
-**예외·접근성·스타일**
-
-community는 제목/본문/location. companion은 본문/location/origin/destination/날짜/시간/transport/capacity. 동행 제목 정책은 확인 필요. 목적지 선택은 폼 내부 선택 패널에서 확정값만 RHF로 반영.
-
-**Storybook·검증:** 복원·뒤로가기·성공·필드/통신 오류·유형 변경·목적지
-
-### CompanionPostForm
-
-COMPANION 작성 폼 컨테이너. 원문 페이지의 폼 책임을 명시한 보완 컴포넌트.
-
-| Prop | 타입 | 필수·기본값 | 설명 |
-|---|---|---|---|
-| initialDraft | PostDraft | 필수 | rehydration 완료 후 해당 유형 초안 |
-| onSaveDraft | (draft: PostDraft) =&gt; void | 필수 | 입력 스냅샷 저장 |
-| onSubmit | (draft: PostDraft) =&gt; Promise&lt;void&gt; | 필수 | 성공 resolve/실패 reject |
-| rules | PostValidationRules | 필수 | 확정한 길이/인원/시각 정책 |
-| onBack | () =&gt; void | 필수 | 초안 저장 후 유형 선택 이동 |
-
-**내부 상태와 이벤트**
-
-RHF가 values/errors/isSubmitting/dirtyFields 소유. 초기 복원은 한 번 reset. draft 저장 이벤트가 RHF reset을 다시 유발하지 않음. Controller로 입력 UI 연결. 값 변경/뒤로가기 전 마지막 스냅샷 저장. submit Promise를 await해 잠금 유지. 실패는 초안 유지·필드 오류 또는 일반 오류. 성공 후 캐시/초안 정리·이동은 부모.
-
-**예외·접근성·스타일**
-
-community는 제목/본문/location. companion은 본문/location/origin/destination/날짜/시간/transport/capacity. 동행 제목 정책은 확인 필요. 목적지 선택은 폼 내부 선택 패널에서 확정값만 RHF로 반영.
-
-**Storybook·검증:** 복원·뒤로가기·성공·필드/통신 오류·유형 변경·목적지
-
-### DataLoadError
-
-영역 내 오류와 재시도.
-
-| Prop | 타입 | 필수·기본값 | 설명 |
-|---|---|---|---|
-| message | string | 필수 | 사용자 오류 메시지 |
-| onRetry | () =&gt; void | 선택, 없음 | 재시도 가능 시 제공 |
-| retrying | boolean | 선택, false | 재시도 진행 |
-| retryLabel | string | 선택, 다시 시도 | 버튼 문구 |
-
-**내부 상태와 이벤트**
-
-요청 state 없음. 부모가 상태 제공. callback 없으면 재시도 버튼 생략.
-
-**예외·접근성·스타일**
-
-상황에 맞는 alert/live region. 전체 화면 가리지 않음. 서버 stack 원문 미노출.
-
-**Storybook·검증:** 오류·재시도·재시도 없음·긴 문구
-
-### RetryNotice
-
-위치/지도/핀 오류의 비모달 안내.
-
-| Prop | 타입 | 필수·기본값 | 설명 |
-|---|---|---|---|
-| visible | boolean | 필수 | 해결 전 표시 유지 |
-| status | 'error' &#124; 'retrying' | 필수 | 오류 또는 재시도 |
-| onRetry | () =&gt; void &#124; Promise&lt;void&gt; | 필수 | 부모 재시도 |
-| message | ReactNode | 필수 | 원인 안내 |
-| retryLabel | string | 선택, 다시 시도 | 버튼 문구 |
-
-**내부 상태와 이벤트**
-
-완전 제어형. 최초 일반 loading에는 표시하지 않음. 이전 실패 후 재시도 동안만 retrying. 성공 시 부모 visible=false, 실패면 error와 최신 안내 유지. 닫기/Escape/backdrop 없음.
-
-**예외·접근성·스타일**
-
-화면 상단 안내. 권한과 통신 오류 구별. 재시도는 즉시 잠금. 원문의 error||loading 식은 사용하지 않음.
-
-**Storybook·검증:** 오류·재시도·성공 숨김·실패 유지
-
-### RetryIcon
-
-재시도 장식 아이콘.
-
-| Prop | 타입 | 필수·기본값 | 설명 |
-|---|---|---|---|
-| size | number | 선택, 20 | px 크기 |
-
-**내부 상태와 이벤트**
-
-상태 없음. 실행 이벤트와 accessible name은 부모 버튼.
-
-**예외·접근성·스타일**
-
-SVG aria-hidden. 단독 클릭 요소로 만들지 않음.
-
-**Storybook·검증:** 크기·버튼 조합
-
-### Skeleton
-
-콘텐츠 공간을 예약하는 placeholder.
-
-| Prop | 타입 | 필수·기본값 | 설명 |
-|---|---|---|---|
-| width / height | CSSProperties width / height | 각각 선택, CSS 토큰 | 예약 크기 |
-| variant | 'text' &#124; 'rect' &#124; 'circle' | 선택, rect | 모양 |
-| animated | boolean | 선택, true | 모션 사용 |
-
-**내부 상태와 이벤트**
-
-요청/타이머 없음. 1초 지연 판단은 부모 hook.
-
-**예외·접근성·스타일**
-
-aria-hidden, 상위 aria-busy. reduced motion이면 애니메이션 중단.
-
-**Storybook·검증:** 모양·크기·reduced motion
-
-### PostListSkeleton
-
-게시글 목록 Skeleton 조합.
-
-| Prop | 타입 | 필수·기본값 | 설명 |
-|---|---|---|---|
-| count | number | 선택, 3 | 예약 항목 수, 양의 정수 |
-
-**내부 상태와 이벤트**
-
-요청 state 없음. 초기 데이터 없음+1초 초과일 때 부모가 렌더링. 실제 콘텐츠와 동일 주요 높이.
-
-**예외·접근성·스타일**
-
-중복 로딩 announcement 방지. 존재하는 캐시를 가리지 않음.
-
-**Storybook·검증:** 실제 높이 비교·reduced motion
-
-### CompanionDetailSkeleton
-
-동행 상세 Skeleton 조합.
-
-| Prop | 타입 | 필수·기본값 | 설명 |
-|---|---|---|---|
-| 추가 전용 Props 없음 | — | — | 공통 className |
-
-**내부 상태와 이벤트**
-
-요청 state 없음. 초기 데이터 없음+1초 초과일 때 부모가 렌더링. 실제 콘텐츠와 동일 주요 높이.
-
-**예외·접근성·스타일**
-
-중복 로딩 announcement 방지. 존재하는 캐시를 가리지 않음.
-
-**Storybook·검증:** 실제 높이 비교·reduced motion
-
-### CommunityDetailSkeleton
-
-커뮤니티 상세 Skeleton 조합.
-
-| Prop | 타입 | 필수·기본값 | 설명 |
-|---|---|---|---|
-| 추가 전용 Props 없음 | — | — | 공통 className |
-
-**내부 상태와 이벤트**
-
-요청 state 없음. 초기 데이터 없음+1초 초과일 때 부모가 렌더링. 실제 콘텐츠와 동일 주요 높이.
-
-**예외·접근성·스타일**
-
-중복 로딩 announcement 방지. 존재하는 캐시를 가리지 않음.
-
-**Storybook·검증:** 실제 높이 비교·reduced motion
-
-### LocationPermissionModal
-
-위치 권한 설명 Base UI Dialog.
-
-| Prop | 타입 | 필수·기본값 | 설명 |
-|---|---|---|---|
-| open | boolean | 필수 | 안내 열림 |
-| onOpenChange | (open: boolean) =&gt; void | 필수 | 닫기/나중에 하기 |
-| onRequestPermission | () =&gt; void &#124; Promise&lt;void&gt; | 필수 | 사용자 클릭 후 권한 요청 |
-| status | LocationPermissionStatus | 선택, prompt | 권한/사용 가능 상태 |
-| errorMessage | string | 선택, 없음 | 환경/권한 안내 |
-
-**내부 상태와 이벤트**
-
-권한은 location hook 소유. prompt에서 클릭→requesting→granted/denied/unavailable. granted면 부모가 닫기. 위치 timeout은 granted를 denied로 바꾸지 않는다. 나중에 하기는 안내만 닫는다.
-
-**예외·접근성·스타일**
-
-mount 자동 요청 금지. denied는 설정 안내, unavailable은 미지원/HTTPS 안내. 중복 요청 잠금. 거부 후 자동 재노출 반복 금지. 제목/설명/focus 복귀.
-
-**Storybook·검증:** 모든 status·나중에 하기·허용 후 좌표 실패
-
-### Toast
-
-root Provider/manager의 한 줄 피드백.
-
-| Prop | 타입 | 필수·기본값 | 설명 |
-|---|---|---|---|
-| id | string | 렌더링 시 필수 | manager 식별자; 호출자는 보통 지정 안 함 |
-| content | string | 생성 시 필수 | 사용자 메시지 |
-| variant | 'info' &#124; 'success' &#124; 'warning' &#124; 'error' | 선택, info | 의미 |
-| duration | number | 선택, 4000 | 밀리초, 양수 |
-
-**내부 상태와 이벤트**
-
-Provider 하나가 배열과 생명주기 소유. 각 Toast의 open/timer 중복 생성 안 함. content를 manager description으로 매핑. 페이지 unmount와 무관하게 유지. 요청 hook에서 중복 메시지 방지.
-
-**예외·접근성·스타일**
-
-빈 내용 무시, 긴 오류 원문 금지. 시각은 한 줄 ellipsis여도 접근성 메시지는 유지. 필수 결정을 토스트만으로 전달 안 함.
-
-**Storybook·검증:** variant·stack·자동 제거·빈/긴 값·이동
-
-### Tooltip
-
-hover/focus의 보조 설명.
-
-| Prop | 타입 | 필수·기본값 | 설명 |
-|---|---|---|---|
-| content | ReactNode | 필수 | 설명 |
-| children | ReactElement | 필수 | ref/이벤트 전달 가능한 단일 trigger |
-| side | 'top' &#124; 'right' &#124; 'bottom' &#124; 'left' | 선택, top | 선호 방향 |
-| sideOffset | number | 선택, 8 | px 거리 |
-| delay | number | 선택, 300 | hover 후 열리기까지 ms |
-| disabled | boolean | 선택, false | 표시 금지 |
-
-**내부 상태와 이벤트**
-
-Base UI가 open/focus/hover timer 소유. delay는 표시 지속 시간이 아니다. focus 이동/Escape 닫기를 primitive에 위임. 터치용 자동 닫힘 timer를 임의로 추가하지 않는다.
-
-**예외·접근성·스타일**
-
-빈 내용 생략. 버튼 이름 대체 아님. 모바일 필수 설명은 별도 도움말 Popover/상시 문구. [Base UI Tooltip](https://base-ui.com/react/components/tooltip)
-
-**Storybook·검증:** hover·focus·Escape·방향·빈 내용·모바일
-
-## 6. 상태 소유권과 전이
-
-| 상태 | 소유자·초기값 | 전이·정리 |
-|---|---|---|
-| bottomSheet.open/snapPoint | bottomSheetStore, 홈 최초 true/240px | 홈 진입 초기화. close=false, 재열기 직전 snap. 유효값만 저장, 영속화 안 함 |
-| postDetail.postRef | postDetailStore, null | 선택 시 type/id, 닫기 null. open은 postRef!==null 파생값으로 두 값 불일치 방지 |
-| coordinate/accuracy/updatedAt | locationStore, null | 좌표 취득 성공 시 원자 갱신. Map center로 사용자 좌표 덮지 않음 |
-| permissionStatus | locationStore, prompt | requesting 후 granted/denied/unavailable. 위치 오류와 권한 분리 |
-| isLoading/errorMessage | locationStore, false/null | 요청 전 loading/clear, 성공·실패 후 false. request id로 늦은 응답 무시 |
-| map viewport | 홈/위치 선택 컨테이너 | SDK idle로 갱신. 목록 전환 시 같은 검색 조건을 URL 또는 세션 조회 컨텍스트로 전달 |
-| draft/hasHydrated | postDraftStore, 빈 초안/false | sessionStorage persist. 복원 전 빈 값으로 덮지 않음 |
-| values/errors/isSubmitting | RHF | 입력·검증·제출. 성공 reset, 실패 유지 |
-| 응답/cursor/fetchStatus | Query cache | key별 분리. mutation 후 무효화 |
-| Menu/Picker open/focus | Base UI 또는 로컬 | 닫기/전환/unmount 정리 |
-| Toast 목록 | root manager | 생성·갱신·만료. 페이지 로컬 중복 관리 금지 |
-
-### 초안과 폼
-
-```ts
-type PostDraft = {
-  type: PostType | null;
-  location: Place | null;
-  title: string; content: string;
-  origin: Place | null; destination: Place | null;
-  departureDate: DateValue | null; departureTime: TimeValue | null;
-  capacity: string | null; transport: string | null;
-};
-type PostValidationRules = {
-  titleMaxLength: number; contentMaxLength: number;
-  minCapacity: number; maxCapacity: number; serviceTimeZone: string;
-};
-```
-
-departureAt은 편집 중 날짜/시간으로 나눠 저장하고 제출 adapter에서 시간대를 적용해 합성한다. origin은 최초 위치를 기본값으로 받되 게시 위치 location과 구별한다. 출발/목적지 변경은 폼 내부 선택 패널에서 확정하고 다른 입력을 유지한다.
-
-setField는 필드 하나, saveDraft는 RHF 전체 스냅샷 저장이다. setType은 다음 버튼 확정 시만 호출한다. **보완 정책:** 같은 유형이면 유지, 다른 유형이면 location만 유지하고 제목·본문·동행 전용 값을 초기화한다. 원문의 전체 초기화/동행 전용 초기화 혼용을 해소하는 제안이다. 성공·명시적 취소·로그아웃은 resetDraft. 단순 뒤로가기는 취소가 아니며 실패 시 초안을 삭제하지 않는다.
-
-persist는 사용자 세션 범위를 구별하거나 로그아웃 시 삭제한다. 스토리지 사용 불가면 메모리로 유지하고 새로고침 보존이 안 됨을 안내한다. 저장 버전 차이는 migration/reset으로 처리. 서버 렌더에서 sessionStorage에 접근하지 않는다. 복원 완료 이후 RHF를 한 번 reset하고 이후 저장 이벤트로 다시 reset하지 않는다.
-
-### 위치 취득
-
-maximumAge:60000은 Geolocation이 기존 측정값을 재사용할 수 있는 최대 나이다. store TTL과 같은 의미가 아니므로 updatedAt으로 앱 재사용을 판단한다. 권한 요청은 사용자 동작 이후 수행한다. 단발 조회는 getCurrentPosition, 지속 추적이 필요한 화면에서만 watchPosition. watch ID는 hook ref에 저장하고 추적 중지/unmount 시 clearWatch. 권한 허용과 좌표 성공은 별개다.
-
-## 7. API·캐시·오류 처리
-
-| API | 호출 시점 | 처리 |
-|---|---|---|
-| `GET /nearby-posts?lat=…&lng=…&sw_lat=…&sw_lng=…&ne_lat=…&ne_lng=…&cursor=…` | 좌표·bounds 준비, 조건 변경, 다음 페이지 | cursor 누적. 원문 // 교정 |
-| `GET /map-pins?sw_lat=…&sw_lng=…&ne_lat=…&ne_lng=…` | 최초 bounds 및 idle | 현재 viewport key로 표시 |
-| `GET /companion-posts/{companion_id}` | 동행 핀/상세 | type에 따라 API 선택 |
-| `GET /community-posts/{post_id}` | 커뮤니티 핀/상세 | 잘못된 companion_id 변수명 교정 |
-| `GET /community-posts/{post_id}/comments?cursor=…` | 댓글 초기/추가 | SSR/모달 CSR 동일 key |
-| `POST /community-posts/{post_id}/comments` | 댓글 제출 | 댓글·상세·목록 count 캐시 갱신, 성공 시 입력 reset |
-| `POST /companion-posts` | 동행 제출 | 목록·핀 무효화, 초안 삭제, 홈 |
-| `POST /community-posts` | 커뮤니티 제출 | 목록·핀 무효화, 초안 삭제, 홈 |
-| 동행 참여 API | 참여 버튼 | 원문 endpoint 미기재. 채팅/BE 계약 확인. 성공 roomId로 이동 |
-
-post_id는 경로 변수 이름 교정이며 실제 URL 구조 변경이 아니다. DTO/오류 코드는 별도 API 명세 대조가 필요하다. 참여 endpoint를 임의로 확정하지 않는다.
-
-### Query key
-
-```ts
-const keys = {
-  pins: (bounds: MapBounds) => ['map-pins', bounds] as const,
-  nearby: (coordinate: MapCoordinate, bounds: MapBounds) =>
-    ['nearby-posts', coordinate, bounds] as const,
-  detail: (ref: PostReference) => ['post', ref.type, ref.id] as const,
-  comments: (postId: number) => ['comments', 'COMMUNITY', postId] as const,
-};
-```
-
-cursor는 useInfiniteQuery pageParam이며 매 페이지마다 기본 key에 추가하지 않는다. 좌표/bounds 변경은 새 key의 첫 페이지부터. 홈/목록은 같은 조건으로 캐시를 공유한다. 사용자별 결과에는 세션 범위를 key에 포함하고 로그아웃 시 제거한다.
-
-보완 기본안은 staleTime 30초/gcTime 5분이며 측정 후 조정한다. fresh는 즉시 캐시, stale은 캐시 표시+백그라운드 재조회, 캐시 없음은 초기 요청. focus/reconnect에서도 stale일 때 갱신한다. 재조회 실패에도 기존 데이터 유지. 기존 ‘캐시가 있으면 항상 refetch’ 표현은 이 규칙으로 통일한다.
-
-TanStack Query v5 status를 AsyncStatus에 그대로 전달하지 않는다. pending은 데이터 미확정, fetchStatus는 통신 상태다. enabled=false의 pending은 대기, isLoading은 초기 로딩, 데이터 있는 isFetching은 백그라운드 갱신이다. mutation.isPending은 UI loading으로 매핑한다. [v5 상태 이름 변경](https://github.com/TanStack/query/blob/main/docs/framework/react/guides/migrating-to-v5.md)
-
-지도는 dragend뿐 아니라 zoom·프로그램 이동 후 idle에서도 조회 조건을 반영한다. 같은 bounds는 중복 제거. key는 실제 조회 bounds를 포함하며 반올림으로 경계 데이터를 빠뜨리지 않는다. debounce가 필요하면 부모 hook에서 timer를 정리한다.
-
-### 요청 취소와 mutation
-
-fetch에 queryFn의 AbortSignal을 전달한다. 핀 전환/모달 닫기로 더 이상 사용하지 않는 요청은 signal을 소비해 취소 가능하게 한다. 다른 화면이 같은 key를 관찰 중이면 전역 cancelQueries로 다른 소비자까지 취소하지 않는다. 이전 결과를 현재 postRef 화면에 반영하지 않는다. AbortError는 토스트로 알리지 않는다. [TanStack 요청 취소 원리](https://tanstack.com/query/v4/docs/react/guides/query-cancellation)
-
-GET 네트워크/5xx는 제한 재시도(보완안 최대 2회), 4xx 자동 재시도 없음. POST는 기본 자동 재시도 없음. 성공 후 응답 유실로 발생하는 중복 등록은 서버 idempotency 계약이 필요하며 버튼 잠금만으로 해결했다고 보지 않는다.
-
-fetch는 비정상 HTTP 응답을 명시적으로 error로 변환한다. 필드 오류는 RHF setError, 일반 POST 실패는 한 번의 Toast, GET 실패는 해당 영역 안내. 401은 앱 인증, 403 접근 제한, 404 없음, 409 모집 종료 같은 상태 충돌, 429 재시도 안내로 나누되 정확한 에러코드 의미는 API 명세를 따른다.
-
-**1초 지연은 시각적 indicator만 적용한다.** 요청 상태·잠금·aria-busy는 즉시 적용한다. 초기 목록/상세 skeleton, 버튼 spinner, 지도는 이전 핀 유지 또는 생략. 완료/unmount에 timer 정리. 다른 게시글 본문을 새 게시글의 placeholder로 유지하지 않는다.
-
-## 8. 폼 검증과 사용 예시
-
-RHF mode:onSubmit, reValidateMode:onChange. 커스텀 제어 입력은 Controller의 value/onChange/onBlur/ref를 연결한다. Zod schema와 register 규칙이 상충하는 이중 검증을 피한다.
-
-| 폼 | 검증 |
-|---|---|
-| 댓글 | trim 후 공백 아님, 합의한 길이 상한 |
-| 커뮤니티 | location 존재, 제목/본문 필수 및 길이 |
-| 동행 | 출발/목적지 좌표, 날짜·시간 유효성, 서비스 시간대의 미래 출발, transport enum, capacity 정수/범위 |
-
-원문의 댓글 300자·본문 500자 미만은 예시여서 확정 정책으로 쓰지 않는다. 동행 제목 생성·정원 작성자 포함 여부도 확인한다. ‘중복된 쿠폰’ 예시는 도메인에 맞는 ‘지난 출발 시각·모집 인원 오류’로 교체한다.
-
-```tsx
-<Controller
-  control={form.control}
-  name="title"
-  render={({ field, fieldState }) => (
-    <InputField
-      label="제목"
-      name={field.name}
-      value={field.value}
-      onValueChange={field.onChange}
-      onBlur={field.onBlur}
-      ref={field.ref}
-      description="게시글 제목을 입력해 주세요."
-      errorMessage={fieldState.error?.message}
-    />
-  )}
-/>
-```
-
-```tsx
-<BottomSheet open={sheetOpen} onOpenChange={setSheetOpen}
-  snapPoints={['240px', 1]} snapPoint={snapPoint}
-  onSnapPointChange={setSnapPoint} modal={false}
-  title="주변 게시글" showViewAllButton
-  onViewAll={() => router.push('/posts')}>
-  <PostList posts={posts} status={uiStatus}
-    onPostSelect={handlePostSelect} />
-</BottomSheet>
-```
-
-```tsx
-<Map center={viewport.center} level={viewport.level}
-  onViewportChange={setViewport} onError={setMapError}>
-  <MyLocationMarker coordinate={location.coordinate}
-    accuracy={location.accuracy} />
-  <CompanionPin pin={pin} selected={isSelected}
-    onSelect={openPostDetail} />
-</Map>
-```
-
-위 예시의 상태·handler는 클라이언트 컨테이너가 제공한다. Map은 위치 권한/게시글 fetch를 직접 실행하지 않는다.
-
-## 9. 컴포넌트 의존성 다이어그램
-
-실선은 부모가 자식을 렌더링/조합하는 관계다. 점선은 데이터·상태 의존이다. 실제 repository import 분석 결과가 아닌 **이 보완 명세의 제안 구조**다. 자세한 leaf 조합은 컴포넌트 계약을 참고한다.
-
-### 홈과 게시글 조회
-
-```mermaid
-flowchart TD
-  home["HomePage 컨테이너"] --> map["Map"]
-  map --> myMarker["MyLocationMarker"]
-  map --> companionPin["CompanionPin"]
-  map --> communityPin["CommunityPin"]
-  home --> sheet["BottomSheet"]
-  sheet --> list["PostList"]
-  posts["PostsPage 컨테이너"] --> list
-  list --> item["PostItem"]
-  item --> companionItem["CompanionPostItem"]
-  item --> communityItem["CommunityPostItem"]
-  home --> modal["PostDetailModal"]
-  modal --> detail["PostDetail 컨테이너"]
-  detailPage["PostDetailPage"] --> detail
-  detail --> companionDetail["CompanionDetailContent"]
-  detail --> communityDetail["CommunityDetailContent"]
-  communityDetail --> commentList["CommentList"]
-  communityDetail --> commentForm["CommentForm"]
-  commentList --> commentItem["CommentItem"]
-  commentForm --> commentInput["CommentInput"]
-  commentForm --> commentSubmit["CommentSubmitButton"]
-```
-
-### 작성 흐름과 폼 조합
-
-```mermaid
-flowchart TD
-  locationPage["WriteLocationPage"] --> mapPicker["Map + LocationPickerPin"]
-  locationPage --> search["SearchLocationInput"]
-  locationPage --> locations["LocationList"]
-  locations --> locationItem["LocationItem"]
-  typePage["WriteTypePage"] --> communityButton["CommunityButton"]
-  typePage --> companionButton["CompanionButton"]
-  writePage["WritePage"] --> companionForm["CompanionPostForm"]
-  writePage --> communityForm["CommunityPostForm"]
-  companionForm --> date["DatePicker"]
-  date --> dateButton["DateInputButton"]
-  companionForm --> time["TimePicker"]
-  time --> timeButton["TimeInputButton"]
-  companionForm --> locationButton["LocationInputButton"]
-  dateButton --> inputButton["InputButton"]
-  timeButton --> inputButton
-  locationButton --> inputButton
-  companionForm --> select["Select"]
-  companionForm --> textarea["Textarea"]
-  communityForm --> textarea
-  communityForm --> field["InputField"]
-  field --> input["Input"]
-```
-
-### 데이터와 상태 의존
-
-```mermaid
-flowchart LR
-  page["페이지 / feature 컨테이너"] --> ui["공통 UI / 도메인 UI"]
-  page -.-> queries["Query hooks"]
-  queries -.-> cache["TanStack Query cache"]
-  queries -.-> adapter["API adapter / fetch"]
-  page -.-> stores["Zustand UI / 위치 store"]
-  form["작성 폼 컨테이너"] -.-> rhf["React Hook Form"]
-  form -.-> draft["postDraftStore"]
-  draft -.-> storage["sessionStorage"]
-  form --> inputs["입력 UI"]
-  map["Map / overlay adapter"] -.-> sdk["Kakao SDK"]
-  page --> map
-  page --> form
-```
-
-## 10. 검증과 관측
-
-| 종류 | 도구 | 핵심 시나리오 |
-|---|---|---|
-| 단위 | Vitest | 좌표/시간 formatter, URL type 변환, query key, draft 타입 전환/reset, 원자 갱신 |
-| 통합 | Vitest + RTL + MSW | 지연 indicator/즉시 잠금, 초기/추가 조회 실패, 취소, 댓글 성공 reset/실패 유지, fresh/stale |
-| E2E | Playwright | 홈→핀→상세, A→B 경쟁, 직접 진입, 작성/새로고침 복원, 지도/시트 병행, 권한 복구 |
-| 시각·접근성 | Storybook + 키보드 | 각 컴포넌트 variants, focus 복귀, 이름, safe area, 긴 문구, reduced motion |
-
-지도 실패/cleanup은 adapter mock과 실제 SDK 브라우저 검증을 나눈다. 댓글 SSR 초기값이 hydration 직후 불필요하게 중복 요청되지 않는지, 요청별 QueryClient가 분리되는지 확인한다.
-
-GA는 목록 진입·핀 선택·작성 단계/성공·참여 결과를 일관된 이름으로 기록한다. Sentry는 화면·오류 종류·요청 식별자 연결. 좌표 원문·입력 본문·세션 토큰을 로그에 넣지 않고 API 계층과 UI가 같은 오류를 중복 보고하지 않는다.
-
-## 11. 수정 내역
-
-| 원문 문제 | 반영 |
-|---|---|
-| Props 의미/기본값과 상태 설명 부족 | 59개 컴포넌트의 Props·소유권·전이·예외·검증 추가 |
-| Map 대부분 공란 | 생성·동기화·idle·resize·cleanup·오류·예시 |
-| 목록에만 있던 컴포넌트 | 핀·검색·댓글·Textarea·유형·폼 등 명세 |
-| 명칭 혼용 | Companion/PostItem/RetryNotice/PostDetailModal/coordinate 통일 |
-| 상세 URL에 type 없음 | type query 제안·direct-entry guard |
-| 무조건 refetch vs fresh 캐시 | fresh/stale/없음 분리 |
-| Query loading 그대로 전달 | v5 pending/fetchStatus와 UI 상태 매핑 |
-| 로딩 지연과 중복 방지 충돌 | 잠금 즉시, indicator만 지연 |
-| 서버 본문·댓글 갱신 불명확 | 서버 캐시와 Query·SSR hydration 분리 |
-| 최초 loading에서 오류 안내 | 실패 후 재시도만 RetryNotice |
-| 유형별 ID 충돌 | key에 type 포함 |
-| open/postRef 불일치 | open 파생 |
-| description/error 동시 규칙 충돌 | 전달 허용, 오류 표시 우선 |
-| Tooltip delay 의미 혼용 | hover 지연, 모바일 도움말 분리 |
-| Header rightSlot만 있으면 생략 | 모든 슬롯 빈 경우만 생략 |
-| 홈 prefix가 모든 경로와 일치 | 정확 일치·명시적 그룹 |
-| 시트가 지도 차단 | 비모달/모달 구분 |
-| draft reset/RHF 동기화 불명확 | 초기화 정책·단방향 저장·복원 gate |
-| TimePicker 예외 공란 | 형식/step/범위/날짜 결합 경계 |
-| API //·변수명·코드 문법 오류 | 경로 표기·타입 코드 교정 |
-| 빈 Open Questions/Glossary | 확인 항목과 용어 채움 |
-
-## 12. 구현 전 확인 항목
-
-| 항목 | 보완안·미확정 사항 | 담당 |
-|---|---|---|
-| 상세 ID | type query 제안, 전역 유일성 확인 | FE·BE |
-| 글자 수 | rules 주입, 예시 숫자 확정 안 함 | 기획·BE |
-| 동행 제목·정원 | 자동 생성·작성자 포함·운송별 제한 | 기획·BE |
-| 참여 API | endpoint/roomId/중복 참여·409 | 채팅·BE |
-| 위치 거부 탐색 | 중심 기반 탐색·lat/lng 필수 여부 | 기획·BE |
-| timezone·좌표 범위 | 서비스 시간대·날짜변경선 지원 | 기획·BE |
-| 본문 서버 캐시 | 공개 여부·백엔드 변경 통지 | FE·BE |
-| type 전환 초기화 | 위치만 유지하는 보완안 | 기획·FE |
-| 상세 패널 | 지도 병행 비모달 보완안 | 디자인·FE |
-| cursor/정렬 | nextCursor·끝 판정·거리 기준 | BE |
-| 라이브러리 버전 | Drawer 등 정확 API와 lock 대조 | FE |
-
-## 13. 용어
-
-| 용어 | 의미 |
-|---|---|
-| controlled/uncontrolled | 부모 소유/초기값 이후 컴포넌트 소유 |
-| postRef | 유형과 ID 쌍 |
-| viewport/bounds | 중심·확대·영역/남서·북동 경계 |
-| draft | 서버 등록 전 편집 데이터 |
-| hydration | 서버 HTML/데이터와 클라이언트 상호작용 연결 |
-| staleTime/gcTime | fresh 기간/미사용 캐시 보존 기간 |
-| invalidation | 캐시를 오래된 상태로 표시하거나 만료 |
-| snap point | 바텀시트가 멈추는 높이 |
-| adapter | API/SDK와 프로젝트 계약 사이 변환 |
-
-## 14. 기존 참고 자료와 화면
-
-원문의 링크와 화면을 보존했다. 외부 명세의 최신 내용까지 대조한 것은 아니다.
+### 관련 자료
 
 요구사항 분석 문서: [커뮤니티 도메인 요구사항 분석](https://app.notion.com/p/3d5d0d459fc9804a9913d0142a357085?pvs=21)
 
@@ -1672,39 +12,2301 @@ GA는 목록 진입·핀 선택·작성 단계/성공·참여 결과를 일관�
 
 백엔드 API 명세: [API 링크](https://docs.google.com/spreadsheets/d/1WLFU62fWcBZwKfZSKxbjSNSo9kyhKXRecp1C25Pqkh4/edit?usp=sharing) 
 
-### 홈 1
+# **목표가 아닌 것 (Non-goals) (Optional)**
 
+**이번 프로젝트에서 다루지 않는 내용:**
+
+- **커뮤니티 활동에 따른 알림 설계**: 알림 도메인 테크스펙 문서에서 다룰 예정입니다.
+- **커뮤니티 동행모집 채팅 설계**: 채팅 도메인 테크스펙 문서에서 다룰 예정입니다.
+
+# **설계 및 기술 자료 (Architecture and Technical Documentation)**
+
+## 아키텍처 개요
+
+- **프레임워크/라이브러리** : next.js(v16) + react(v19)
+    - SSR/ISR 활용 및 라우팅, 이미지최적화 등 편의성 고려
+- **상태관리:** zustand
+    - 보일러플레이트가 적고 Context API 대비 성능 이점, Redux보다 쉬운 사용성
+- **UI** **컴포넌트:** base ui 라이브러리 사용
+- **스타일링:** tailwind CSS
+    - 개발 편의성 및 SEED ui 호환성 고려
+- **폼 관리:** React Hook Form
+    - 폼 상태 관리 및 유효성 검증 효율화
+- **데이터 페칭:** Tanstack Query
+    - 캐싱, 재시도, 무한스크롤, 서버상태관리 용이성
+- **SSR / ISR / SSG 적용 범위**
+  - 페이지와 레이아웃은 Server Component를 기본으로 사용
+  - 사용자 인터렉션이 필요한 영역만 Client Component로 분리
+  - `/posts/[postId]`
+    - 게시글 본문: ‘use cache’ 기반 ondemand ISR
+    - 댓글 목록: SSR
+    - 댓글 인풋+전송버튼 : Client Component 사용해서 hydration
+
+## 주요 페이지
+
+- `/` : 홈화면
 <img width="620" height="634" alt="image" src="https://github.com/user-attachments/assets/ccbb0234-e484-40eb-abf9-dea880bca9f4" />
-
-### 홈 2
-
 <img  height="634" alt="image" src="https://github.com/user-attachments/assets/1a95feb6-e4a1-46f2-9159-f7204a391eee" />
-
-### 홈 3
-
 <img  height="634" alt="image" src="https://github.com/user-attachments/assets/ebb74e1d-e2d9-4b96-8cb1-d75e036d76ee" />
 
-### 게시글 목록
+  - **주요 기능**: 주변 핀 게시글 조회, 지도 이동
+  - **사용 컴포넌트** : 
+    - BottomNav (바텀네비바)
+    - CommunityViewTabs (커뮤니티/혼잡도 전환 탭)
+    - Map (지도영역)
+    - Logo ( 로고 )
+    - Avatar (유저 프로필이미지)
+    - Menu (프로필 클릭 시 나오는 메뉴)
 
+    - MyLocationMarker (유저 현위치 마커)
+    - MyLocationButton (유저 현위치로 이동시키는 버튼)
+
+    - CompanionPin (동행 모집 핀)
+    - CommunityPin (커뮤니티 핀)
+
+    - CreatePostFloatingButton (게시글 작성 플로팅 버튼)
+
+    - BottomSheet (바텀시트)
+    - Text (텍스트 공통 컴포넌트)
+
+    - PostList (게시글 리스트)
+      - PostItem (게시글 리스트 안에 들어가는 하나의 게시글 항목)
+        - TagGroup (텍스트 태그를 수평으로 나열해 속성을 보여주는 컴포넌트)
+      - DataLoadError (데이터 페칭 실패시 나오는 에러 상태 컴포넌트)
+        - RetryIcon (재시도 아이콘)
+      - PostListSkeleton (로딩 스켈레톤 ui)
+        - Skeleton (스켈레톤 공통 컴포넌트)
+
+    - BottomModal (화면 하단에 위치하는 상세정보 확인 모달)
+
+      - CompanionDetailContent (동행모집 게시글 상세정보)
+        - Button (버튼 공통 컴포넌트)
+        - Avatar (유저 프로필이미지)
+        - Badge (뱃지 공통 컴포넌트)
+        - Text (텍스트 공통 컴포넌트)
+        - DataLoadError (데이터 페칭 실패시 나오는 에러 상태 컴포넌트)
+          - RetryIcon (재시도 아이콘)
+        - CompanionDetailSkeleton (로딩 스켈레톤 Ui)
+          - Skeleton (스켈레톤 공통 컴포넌트)
+
+      - CommunityDetailContent (커뮤니티 게시글 상세정보)
+        - CommentList (댓글리스트)
+          - CommentItem (댓글 리스트 안에 들어가있는 하나의 댓글 항목)
+            - Avatar (유저 프로필이미지)
+          - DataLoadError (데이터 페칭 실패시 나오는 에러 상태 컴포넌트)
+            - RetryIcon (재시도 아이콘)
+        - CommentForm (댓글 입력 폼)
+          - CommentInput (댓글 입력 인풋)
+          - CommentSubmitButton (댓글 전송 버튼)
+        - CommunityDetailSkeleton (로딩 스켈레톤 Ui)
+          - Skeleton (스켈레톤 공통 컴포넌트)
+               
+    - RetryNotice ( 위치/핀 데이터 조회 재시도 패널)
+    - LocationPermissionModal (위치정보 허용 유도 모달)
+    - Toast (토스트 컴포넌트)
+
+
+    **컴포넌트 의존성 다이어그램**
+
+    화살표는 이 페이지에서의 컴포넌트 조합·사용 관계를 나타낸다.
+
+    ```mermaid
+    flowchart TD
+      page["/"]
+      component1["BottomNav"]
+      component2["CommunityViewTabs"]
+      component3["Map"]
+      component4["Logo"]
+      component5["Avatar"]
+      component6["Menu"]
+      component7["MyLocationMarker"]
+      component8["MyLocationButton"]
+      component9["CompanionPin"]
+      component10["CommunityPin"]
+      component11["CreatePostFloatingButton"]
+      component12["BottomSheet"]
+      component13["Text"]
+      component14["PostList"]
+      component15["PostItem"]
+      component16["TagGroup"]
+      component17["DataLoadError"]
+      component18["RetryIcon"]
+      component19["PostListSkeleton"]
+      component20["Skeleton"]
+      component21["BottomModal"]
+      component22["CompanionDetailContent"]
+      component23["Button"]
+      component24["Badge"]
+      component25["CompanionDetailSkeleton"]
+      component26["CommunityDetailContent"]
+      component27["CommentList"]
+      component28["CommentItem"]
+      component29["CommentForm"]
+      component30["CommentInput"]
+      component31["CommentSubmitButton"]
+      component32["CommunityDetailSkeleton"]
+      component33["RetryNotice"]
+      component34["LocationPermissionModal"]
+      component35["Toast"]
+      page --> component1
+      page --> component2
+      page --> component3
+      page --> component4
+      page --> component5
+      page --> component6
+      component3 --> component7
+      page --> component8
+      component3 --> component9
+      component3 --> component10
+      page --> component11
+      page --> component12
+      page --> component13
+      component12 --> component14
+      component14 --> component15
+      component15 --> component16
+      component14 --> component17
+      component17 --> component18
+      component14 --> component19
+      component19 --> component20
+      page --> component21
+      component21 --> component22
+      component22 --> component23
+      component22 --> component5
+      component22 --> component24
+      component22 --> component13
+      component22 --> component17
+      component22 --> component25
+      component25 --> component20
+      component21 --> component26
+      component26 --> component27
+      component27 --> component28
+      component28 --> component5
+      component27 --> component17
+      component26 --> component29
+      component29 --> component30
+      component29 --> component31
+      component26 --> component32
+      component32 --> component20
+      page --> component33
+      page --> component34
+      page --> component35
+    ```
+
+  - **데이터 로딩 시점**
+    - 페이지 진입 시 유저 위치데이터 -> GET /map-pins, GET /nearby-posts 순서로 로딩
+    - 유저 위치데이터와 백엔드 api 호출은 순서대로 호출
+    - 백엔드 api들은 병렬로 호출
+
+  - **라우팅** :
+    - 게시글 추가 버튼 클릭 시 -> /posts/write/location
+    - 혼잡도 탭 클릭 시 -> /congestion
+    - 게시글 목록 바텀시트 확장 버튼 클릭 시 -> /posts
+    - 게시글 상세 모달 확장 버튼 클릭 시 -> /posts/[postId]
+
+
+- `/posts` : 게시글 목록 화면
 <img height="634" alt="image" src="https://github.com/user-attachments/assets/2a784ba0-d3f1-416a-bfcd-3db8a1ba9256" />
 
-### 게시글 상세
+  - **주요 기능**: 게시글 목록 조회, 게시글 상세 이동
+  - **사용 컴포넌트**:
+    - Header (헤더 공통 컴포넌트)
+      - BackButton (뒤로가기 버튼)
+    - BottomNav (바텀네비바)
+    - Text (텍스트 공통 컴포넌트)
+    - PostList (게시글 리스트)
+      - PostItem (게시글 리스트 안에 들어가는 하나의 게시글 항목)
+        - Avatar (유저 프로필 이미지)
+        - TagGroup (텍스트 태그를 수평으로 나열해 속성을 보여주는 컴포넌트)
+      - DataLoadError (데이터 페칭 실패시 나오는 에러 상태 컴포넌트)
+        - RetryIcon (재시도 아이콘)
+      - PostListSkeleton (로딩 스켈레톤 ui)
+        - Skeleton (스켈레톤 공통 컴포넌트)
 
+
+    **컴포넌트 의존성 다이어그램**
+
+    화살표는 이 페이지에서의 컴포넌트 조합·사용 관계를 나타낸다.
+
+    ```mermaid
+    flowchart TD
+      page["/posts"]
+      component1["Header"]
+      component2["BackButton"]
+      component3["BottomNav"]
+      component4["Text"]
+      component5["PostList"]
+      component6["PostItem"]
+      component7["Avatar"]
+      component8["TagGroup"]
+      component9["DataLoadError"]
+      component10["RetryIcon"]
+      component11["PostListSkeleton"]
+      component12["Skeleton"]
+      page --> component1
+      component1 --> component2
+      page --> component3
+      page --> component4
+      page --> component5
+      component5 --> component6
+      component6 --> component7
+      component6 --> component8
+      component5 --> component9
+      component9 --> component10
+      component5 --> component11
+      component11 --> component12
+    ```
+
+  - **데이터 로딩 시점**
+   - api : GET /nearby-posts
+   - 홈화면에서 캐싱된 데이터가 있는경우: 해당 데이터 즉시 표시 후 백그라운드 refetch
+   - 캐싱된 데이터가 없는 경우: 페이지 진입 시 호출
+
+  - **라우팅**:
+   - 게시글 아이템 클릭 시 -> /posts/[postId] 이동
+   - 뒤로가기 버튼 클릭 시 -> /
+  
+- `/posts/[postId]`: 게시글 상세 화면
 <img height="634" alt="image" src="https://github.com/user-attachments/assets/447e757b-b055-466d-b0b0-1ed23b6a5553" />
 
-### 위치 선택
+  - **주요 기능**: 게시글 상세 조회, 동행모집-> 채팅방 참여 / 커뮤니티 -> 댓글등록
+  - **사용 컴포넌트**:
+    - Header (헤더 공통 컴포넌트)
+      - BackButton (뒤로가기 버튼)
+    - BottomNav (바텀네비바)
 
+    - CompanionDetailContent (동행모집 게시글 상세정보)
+      - Button (버튼 공통 컴포넌트)
+      - Avatar (유저 프로필이미지)
+      - Badge (뱃지 공통 컴포넌트)
+      - Text (텍스트 공통 컴포넌트)
+      - DataLoadError (데이터 페칭 실패시 나오는 에러 상태 컴포넌트)
+        - RetryIcon (재시도 아이콘)
+        - CompanionDetailSkeleton (로딩 스켈레톤 Ui)
+        - Skeleton (스켈레톤 공통 컴포넌트)
+
+    - CommunityDetailContent (커뮤니티 게시글 상세정보)
+      - CommentList (댓글리스트)
+        - CommentItem (댓글 리스트 안에 들어가있는 하나의 댓글 항목)
+          - Avatar (유저 프로필이미지)
+        - DataLoadError (데이터 페칭 실패시 나오는 에러 상태 컴포넌트)
+          - RetryIcon (재시도 아이콘)
+      - CommentForm (댓글 입력 폼)
+        - CommentInput (댓글 입력 인풋)
+        - CommentSubmitButton (댓글 전송 버튼)
+      - CommunityDetailSkeleton (로딩 스켈레톤 Ui)
+        - Skeleton (스켈레톤 공통 컴포넌트)
+
+
+    **컴포넌트 의존성 다이어그램**
+
+    화살표는 이 페이지에서의 컴포넌트 조합·사용 관계를 나타낸다.
+
+    ```mermaid
+    flowchart TD
+      page["/posts/[postId]"]
+      component1["Header"]
+      component2["BackButton"]
+      component3["BottomNav"]
+      component4["CompanionDetailContent"]
+      component5["Button"]
+      component6["Avatar"]
+      component7["Badge"]
+      component8["Text"]
+      component9["DataLoadError"]
+      component10["RetryIcon"]
+      component11["CompanionDetailSkeleton"]
+      component12["Skeleton"]
+      component13["CommunityDetailContent"]
+      component14["CommentList"]
+      component15["CommentItem"]
+      component16["CommentForm"]
+      component17["CommentInput"]
+      component18["CommentSubmitButton"]
+      component19["CommunityDetailSkeleton"]
+      page --> component1
+      component1 --> component2
+      page --> component3
+      page --> component4
+      component4 --> component5
+      component4 --> component6
+      component4 --> component7
+      component4 --> component8
+      component4 --> component9
+      component9 --> component10
+      component4 --> component11
+      component11 --> component12
+      page --> component13
+      component13 --> component14
+      component14 --> component15
+      component15 --> component6
+      component14 --> component9
+      component13 --> component16
+      component16 --> component17
+      component16 --> component18
+      component13 --> component19
+      component19 --> component12
+    ```
+
+  - **데이터 로딩 시점**
+   - api :
+     - GET /companion-posts/{companion_id} 
+     - GET /community-posts/{companion_id}   
+   - 홈화면에서 캐싱된 데이터가 있는경우: 해당 데이터 즉시 표시 후 백그라운드 refetch
+   - 캐싱된 데이터가 없는 경우: 페이지 진입 시 호출
+
+  - **라우팅**
+    - 채팅 참여하기 버튼 클릭 시 -> 해당 채팅방 참여 요청 성공하면 해당 채팅방으로 이동 `chat/[roomId]`
+    - 뒤로가기 버튼 클릭 시 -> 이전 화면으로 이동 (홈 `/` 또는 게시글 목록 `/posts`)
+
+- `/posts/write/location` : 게시글 등록 - 위치선택 화면
 <img  height="634" alt="스크린샷 2026-09-10 오후 5 30 58" src="https://github.com/user-attachments/assets/83b13a5b-0853-4e8d-ba7c-9d5ea6b09c84" />
 
-### 유형 선택
+  - **주요 기능**: 지도 드래그로 위치 선택, 위치 검색, 선택한 위치 확인
+  - **사용 컴포넌트**:
+    - Map (지도 영역)
+    - LocationPickerPin (위치 지정 핀)
 
+    - SearchLocationInput (위치 검색 인풋)
+      - BackButton (뒤로가기 버튼)
+    - LocationList (위치 검색 결과 리스트)
+      - LocationItem (리스트안에 있는 하나의 위치 항목)
+
+    - Button (핀 등록 버튼 - 버튼 공통 컴포넌트 사용)
+    - Text (조회 위치 정보 확인 텍스트 - 텍스트 공통 컴포넌트 사용)
+
+    - RetryNotice ( 위치/핀 데이터 조회 재시도 안내 패널)
+    - LocationPermissionModal (위치정보 허용 유도 모달)
+
+
+    **컴포넌트 의존성 다이어그램**
+
+    화살표는 이 페이지에서의 컴포넌트 조합·사용 관계를 나타낸다.
+
+    ```mermaid
+    flowchart TD
+      page["/posts/write/location"]
+      component1["Map"]
+      component2["LocationPickerPin"]
+      component3["SearchLocationInput"]
+      component4["BackButton"]
+      component5["LocationList"]
+      component6["LocationItem"]
+      component7["Button"]
+      component8["Text"]
+      component9["RetryNotice"]
+      component10["LocationPermissionModal"]
+      page --> component1
+      page --> component2
+      page --> component3
+      component3 --> component4
+      page --> component5
+      component5 --> component6
+      page --> component7
+      page --> component8
+      page --> component9
+      page --> component10
+    ```
+
+  - **데이터 로딩 시점**
+    - 사용자 위치 정보 : maximumAge: 60_000 전역 클라이언트 상태로 관리
+    - 검색 데이터 : 사용자가 엔터 혹은 검색 버튼을 눌렀을때 카카오맵 장소 검색 API 호출
+
+  - **라우팅**
+    - 뒤로가기 버튼 클릭 시
+      - 검색 리스트가 열려있을때 : 검색 리스트 닫기
+      - 검색 리스트가 닫혀있을때 : 홈화면 `/` 으로 이동
+    - 이 위치에 핀 등록 버튼 클릭 시 -> `/posts/write/type`
+
+- `/posts/write/type` : 게시글 등록 - 게시글 타입 선택 화면
 <img height="634" alt="image" src="https://github.com/user-attachments/assets/65ee2ca9-a143-4b63-a55d-f864da8afce6" />
 
-### 동행 작성
+  - **주요 기능**: 게시글 타입 선택
+  - **사용 컴포넌트**:
+    - Header (헤더 공통 컴포넌트)
+      - BackButton (뒤로가기 버튼)
+    - Button (다음 버튼 - 버튼 공통 컴포넌트 사용)
+    - CommunityButton (커뮤니티 선택 버튼)
+    - CompanionButton (동행모집 선택 버튼)
+    - Text (페이지 안내 텍스트 - 텍스트 공통 컴포넌트 사용)
 
+
+    **컴포넌트 의존성 다이어그램**
+
+    화살표는 이 페이지에서의 컴포넌트 조합·사용 관계를 나타낸다.
+
+    ```mermaid
+    flowchart TD
+      page["/posts/write/type"]
+      component1["Header"]
+      component2["BackButton"]
+      component3["Button"]
+      component4["CommunityButton"]
+      component5["CompanionButton"]
+      component6["Text"]
+      page --> component1
+      component1 --> component2
+      page --> component3
+      page --> component4
+      page --> component5
+      page --> component6
+    ```
+
+  - **라우팅**
+    - 뒤로가기 버튼 클릭 시 -> `/posts/write/location`
+    - 다음 버튼 클릭 시 -> `/posts/write?type={고른 타입}`
+
+- `/posts/write?type=accompany` : 게시글 등록 - 동행모집 게시글 작성 화면
 <img  height="634" alt="image" src="https://github.com/user-attachments/assets/975d5e3d-f442-4e21-9837-cb860ed2174d" />
 
-### 커뮤니티 작성
+  - **주요 기능**: 동행 모집 게시글 작성
+  - **사용 컴포넌트**:
+    - Header (헤더 공통 컴포넌트)
+      - BackButton (뒤로가기 버튼)
+    - DateInputButton (날짜 인풋)
+    - TimeInputButton (시간 인풋)
+    - LocationInputButton (위치 인풋)
+      - InputButton (날짜,시간,위치 인풋에 사용됨. - 공통 컴포넌트)
+    - DatePicker (출발 날짜 - 공통 컴포넌트 사용)
+    - TimePicker (출발 시간 - 공통 컴포넌트 사용)
+    - Select (이동수단,모집인원 - 공통 컴포넌트 사용)
+    - Textarea (모집 내용 - 공통 컴포넌트 사용)
+    - Button (등록하기 버튼 - 공통 컴포넌트 사용)
+    - Toast (등록 완료 토스트, 예외 토스트 - 공통 컴포넌트 사용)
 
+
+    **컴포넌트 의존성 다이어그램**
+
+    화살표는 이 페이지에서의 컴포넌트 조합·사용 관계를 나타낸다.
+
+    ```mermaid
+    flowchart TD
+      page["/posts/write?type=accompany"]
+      component1["Header"]
+      component2["BackButton"]
+      component3["InputButton"]
+      component4["DateInputButton"]
+      component5["TimeInputButton"]
+      component6["LocationInputButton"]
+      component7["DatePicker"]
+      component8["TimePicker"]
+      component9["Select"]
+      component10["Textarea"]
+      component11["Button"]
+      component12["Toast"]
+      page --> component1
+      component1 --> component2
+      component4 --> component3
+      page --> component4
+      component5 --> component3
+      page --> component5
+      component6 --> component3
+      page --> component6
+      page --> component7
+      page --> component8
+      page --> component9
+      page --> component10
+      page --> component11
+      page --> component12
+    ```
+
+  - **라우팅**
+    - 뒤로가기 버튼 클릭 시 -> `/posts/write/type`
+    - 등록하기 버튼 클릭 후 요청 성공 시 -> `/`
+
+  - **상태 초기화**
+    - 등록이 성공적으로 완료된 뒤 세션스토리지 초기화
+    - 뒤로가기 버튼 클릭 후 게시글 type이 변경된 경우(타입 선택 페이지에서 다음 버튼 클릭) 초기화
+
+- `/posts/write?type=community` : 게시글 등록 - 커뮤니티 게시글 작성 화면  
 <img  height="634" alt="image" src="https://github.com/user-attachments/assets/9be84f74-eace-48af-a583-2b7f3d73abad" />
 
+  - **주요 기능**: 커뮤니티 게시글 작성
+
+  - **사용 컴포넌트**:
+    - Header (헤더 공통 컴포넌트)
+      - BackButton (뒤로가기 버튼)
+    - Input (제목 입력 - 공통컴포넌트 사용)
+    - Textarea (내용 입력 - 공통 컴포넌트 사용)
+    - Button (등록하기 버튼 - 공통 컴포넌트 사용)
+    - Toast (등록 완료 토스트, 예외 토스트 - 공통 컴포넌트 사용)
+
+
+    **컴포넌트 의존성 다이어그램**
+
+    화살표는 이 페이지에서의 컴포넌트 조합·사용 관계를 나타낸다.
+
+    ```mermaid
+    flowchart TD
+      page["/posts/write?type=community"]
+      component1["Header"]
+      component2["BackButton"]
+      component3["Input"]
+      component4["Textarea"]
+      component5["Button"]
+      component6["Toast"]
+      page --> component1
+      component1 --> component2
+      page --> component3
+      page --> component4
+      page --> component5
+      page --> component6
+    ```
+
+  - **라우팅**
+    - 뒤로가기 버튼 클릭 시 -> `/posts/write/type`
+    - 등록하기 버튼 클릭 후 요청 성공 시 -> `/`
+
+  - **상태 초기화**
+    - 등록이 성공적으로 완료된 뒤 세션스토리지 초기화
+    - 뒤로가기 버튼 클릭 후 게시글 type이 변경된 경우(타입 선택 페이지에서 다음 버튼 클릭) 초기화
+
+---
+
+## 공통 컴포넌트
+
+### BottomNav : 바텀 네비바  
+  - 역할: 화면 하단에 위치하며, 선택한 메뉴 기능의 페이지로 이동시킨다.
+  - props & Interface
+    ```
+    type BottomNavProps = {
+      className?: string; //부모에서 설정한 커스텀 스타일
+    };
+    ```
+
+    **Props 설명**
+
+    | Prop / 타입 필드 | 설명 |
+    |---|---|
+    | className | 부모가 추가하는 스타일 클래스. 기본 내비게이션 스타일 위에 적용한다. |
+
+    **내부 상태 상세**
+
+    별도의 선택 메뉴 useState는 두지 않는다. 현재 pathname이 바뀔 때 활성 메뉴를 다시 계산한다. 클릭 시 Link가 라우팅하고 그 결과가 활성 표시의 입력이 된다. hover/focus는 DOM 상태이며 메뉴 선택 상태와 구분한다.
+
+  - 내부 상태 & 이벤트
+    - usePathname()으로 현재 URL의 pathname을 확인한다.
+    - 메뉴 클릭 시 Link를 통해 페이지를 이동한다.
+    - pathname과 메뉴의 href를 비교하여 활성 상태를 계산한다.
+    - 비교는 prefix 방식 사용
+
+  - 사용 예시
+
+```ts
+import { BottomNav } from "@/shared/ui/BottomNav";
+
+export default function Layout({
+  children,
+}: {
+  children: React.ReactNode;
+}) {
+  return (
+    <>
+      <main>{children}</main>
+      <BottomNav /> // 기본 사용
+      <BottomNav className="md:hidden" /> // 추가 스타일 전달
+    </>
+  );
+}
+```
+
+- 에러 처리 / 엣지 케이스
+  - trailing slash 처리
+  - prefix 매칭으로 하위 페이지 처리
+  - 고정 네비게이션에 의한 콘텐츠 가림을 방지하기위해 safe-area 적용
+
+- 스타일링
+    - 기본 스타일은 BottomNav 내부에서 관리하고, className은 외부에서 추가 스타일을 적용할 때 사용
+
+- Storybook
+    - Default : 기본값 - 홈
+    - Home : 홈 활성화
+    - Matching : 매칭 활성화
+    - ChatRequest : 채팅·요청 활성화
+    - WithCustomClassName : 커스텀 스타일 적용
+
+### Avatar : 유저 프로필 이미지
+- 역할
+  - 유저가 등록한 카카오톡 또는 서비스 프로필 이미지를 보여준다.
+
+- props & Interface
+
+  ```ts
+  type AvatarSize = 'sm' | 'md' | 'lg';
+
+  interface AvatarProps {
+    src?: string | null;
+    alt: string;
+    size?: AvatarSize;
+    className?: string;
+  }
+
+  ```
+
+  **Props 설명**
+
+  | Prop / 타입 필드 | 설명 |
+  |---|---|
+  | src | 프로필 이미지 URL. null/undefined/빈 문자열은 이미지가 없는 상태다. |
+  | alt | 프로필 이미지를 설명하는 필수 대체 텍스트다. |
+  | size | sm은 댓글/목록, md는 기본 프로필, lg는 상세 강조에 사용한다. |
+  | className | Avatar 최외곽의 추가 스타일이다. |
+
+  **내부 상태 상세**
+
+  이미지 로드 상태 idle/loading/loaded/error는 Base UI Avatar.Image가 관리한다. src가 바뀌면 새 이미지의 로딩 결과를 기준으로 표시한다. loaded에서는 이미지, 이미지 없음 또는 error에서는 Fallback을 표시한다. 로딩 중에도 외곽 크기는 유지한다. 사용자 조회·클릭·프로필 메뉴 상태는 Avatar 내부에 저장하지 않는다.
+
+
+- 내부 상태 & 이벤트
+
+  - Base UI Avatar.Image의 onLoadingStatusChange를 이용해 idle | loading | loaded | error 상태를 관리한다.
+  - src가 없거나 이미지 로드 상태가 error이면 Avatar.Fallback을 표시한다.
+  - onError를 별도로 전달받지 않아도 Base UI의 이미지 로드 실패 상태를 fallback 전환에 사용한다. 
+  - Avatar는 프로필 이미지 표시만 담당하며, 클릭 이벤트나 유저 정보 조회는 상위 컴포넌트에서 처리한다.
+
+- 사용 예시
+
+```ts
+<Avatar
+  src={user.profileImageUrl}
+  alt={`${user.nickname}님의 프로필 이미지`}
+  size="md"
+/>
+
+```
+
+- 스타일링
+  - 크기는 size prop에 따라 지정한다.
+    - sm: 댓글 및 목록용 
+    - md: 게시글 및 기본 프로필용 
+    - lg: 게시글 상세 및 프로필 강조 영역용
+  - 이미지가 없는 경우 기본 배경색과 기본 프로필 아이콘을 표시한다.
+  - 로딩 중에도 컨테이너 크기를 유지해 layout shift를 방지한다.
+
+- 에러 처리 / 엣지 케이스
+  - src가 null, undefined 또는 빈 문자열인 경우 기본 프로필 이미지를 표시한다.
+  - 이미지 URL이 유효하지 않거나 로드에 실패한 경우 기본 프로필 이미지로 대체한다.
+  - 이미지에 alt 값을 제공해 접근성을 보장한다.
+
+- Storybook
+  - 기본 프로필 이미지
+  - 프로필 이미지가 없는 경우
+  - 이미지 로드에 실패한 경우
+  - sm, md, lg 크기별 상태
+  - 긴 alt 텍스트가 전달된 경우
+
+### MyLocationMarker : 유저의 현위치 마커
+- 역할
+  - 사용자의 현재 위치를 지도 위에 표시한다.
+  - 전역 클라이언트 상태로 관리되는 위치 좌표를 전달받아 마커 위치를 갱신한다.
+  - 위치 정보 조회나 권한 요청은 담당하지 않는다.
+
+- props & Interface
+
+  ```ts
+  interface MapCoordinate {
+    latitude: number;
+    longitude: number;
+  }
+
+  interface MyLocationMarkerProps {
+    position: MapCoordinate | null;
+    accuracy?: number | null;
+    visible?: boolean;
+    className?: string;
+  }
+  ```
+
+  **Props 설명**
+
+  | Prop / 타입 필드 | 설명 |
+  |---|---|
+  | position | 위도/경도를 담은 좌표다. null이면 현재 위치 마커를 표시하지 않는다. |
+  | accuracy | 미터 단위 위치 정확도다. 제공되면 정확도 원 표현에 사용한다. |
+  | visible | 마커를 표시할지 부모가 지정한다. false이면 유효한 좌표가 있어도 숨긴다. |
+  | className | 마커 표시 요소의 추가 스타일이다. |
+  | MapCoordinate.latitude / longitude | 각각 위도(-90~90), 경도(-180~180)이며 유한한 숫자여야 한다. |
+
+  **내부 상태 상세**
+
+  표시용 좌표를 내부 React state에 복사하지 않는다. position 변경은 지도 adapter가 기존 marker 위치에 반영한다. position=null 또는 visible=false이면 마커 표시를 해제한다. SDK marker/circle 참조와 지도 연결 생명주기는 Map 또는 adapter가 관리한다. 위치 조회 진행·권한·오류 상태는 상위 위치 훅의 책임이다.
+
+
+- 내부 상태 & 이벤트
+  - 내부 React 상태는 두지 않는다. position 변경을 지도 SDK marker 인스턴스에 반영한다.
+  - position이 변경되면 marker 위치를 갱신한다.
+  - position이 null이거나 visible이 false이면 marker를 표시하지 않는다.
+  - SDK 인스턴스 생성·갱신·해제는 Map 또는 지도 adapter가 담당한다.
+
+- 사용 예시
+
+```ts
+<MyLocationMarker
+  position={location.coordinate}
+  accuracy={location.accuracy}
+/>
+```
+
+- 스타일링
+  - 사용자 위치는 게시글 핀과 구별되는 색상과 정확도 원을 사용한다.
+  - 지도 축척에 따라 정확도 원의 실제 반경을 유지한다.
+
+- 에러 처리 / 엣지 케이스
+  - 위도는 -90..90, 경도는 -180..180 범위의 유한한 숫자만 허용한다.
+  - 유효하지 않은 좌표는 렌더링하지 않고 상위 상태에 기록할 수 있는 warning만 남긴다.
+  - 위치 권한 거부·위치 조회 실패는 이 컴포넌트에서 처리하지 않는다.
+
+- Storybook
+  - 정상 좌표
+  - position={null}
+  - visible={false}
+  - 정확도 원이 있는 상태
+
+### MyLocationButton : 유저 현위치로 이동시키는 버튼
+- 역할
+  - 사용자의 현재 위치가 보이는 지점으로 지도를 이동시키도록 상위 컴포넌트에 요청한다.
+  - Base UI Button을 사용한다.
+  - 브라우저 위치 API 호출과 권한 요청은 onLocate를 구현하는 상위 훅 또는 컨테이너가 담당한다.
+
+- props & Interface
+
+  ```ts
+  export interface MyLocationButtonProps {
+    onLocate: () => void | Promise<void>;
+    status?: AsyncStatus;
+    disabled?: boolean;
+    className?: string;
+    'aria-label'?: string;
+  }
+  ```
+
+  **Props 설명**
+
+  | Prop / 타입 필드 | 설명 |
+  |---|---|
+  | onLocate | 버튼 활성화 시 호출하는 위치 조회/지도 이동 요청 함수. 비동기 완료를 기다릴 수 있다. |
+  | status | 위치 조회의 진행 상태다. loading이면 진행 표시와 중복 클릭 차단에 사용한다. |
+  | disabled | 상위에서 지정하는 버튼 사용 불가 상태다. |
+  | className | 버튼 외곽의 추가 스타일이다. |
+  | aria-label | 아이콘 버튼을 설명하는 접근성 이름이다. |
+
+  **내부 상태 상세**
+
+  위치 좌표와 요청 결과를 자체 보관하지 않는다. 부모가 요청 시작 전 loading으로 바꾸고 성공/실패 결과를 반영한다. 버튼은 status와 disabled에서 실행 가능 여부를 계산한다. 성공 시 지도 이동과 reject 시 오류 안내는 onLocate를 구현한 부모가 처리한다.
+
+
+- 내부 상태 & 이벤트
+  - 클릭 시 onLocate를 한 번 호출한다.
+  - loading 중에는 중복 클릭을 막고 버튼에 진행 상태를 표시한다.
+  - 성공 시 지도 이동은 부모가 처리한다.
+
+- 사용 예시
+
+```ts
+<MyLocationButton
+  onLocate={handleMoveToMyLocation}
+  status={location.status}
+  aria-label="내 위치로 이동"
+/>
+```
+
+- 스타일링
+  - 지도 위 floating action button으로 배치하며 지도 컨트롤과 겹치지 않도록 safe area를 고려한다.
+  - aria-label을 제공한다.
+
+- 에러 처리 / 엣지 케이스
+  - 위치 권한이 없을 때 버튼 자체가 권한 요청 오류를 직접 해석하지 않고 부모의 상태를 표시한다.
+  - loading 중 재클릭을 방지한다.
+  - 위치가 아직 없으면 버튼은 동작할 수 있지만, 실패 메시지는 Toast로 표시한다.
+  - onLocate가 throw/reject하는 경우 부모가 error 상태를 설정해야 한다.
+
+- Storybook
+  - 기본 상태
+  - 로딩 상태
+
+### PostList : 게시글 리스트
+- 역할
+  - 게시글 목록을 렌더링한다.
+  - 각 항목은 PostItem 컴포넌트에 위임한다.
+  - 데이터 조회·페이지네이션·라우팅은 상위 컨테이너에서 처리한다.
+
+- props & Interface
+  ```ts
+  export interface PostAuthor {
+    nickname: string;
+    profileImageUrl: string | null;
+  }
+
+  interface BasePostSummary {
+    id: number;
+    title: string;
+    author: PostAuthor;
+    distanceM: number;
+  }
+
+  export interface CompanionPostSummary extends BasePostSummary {
+    type: 'COMPANION';
+    currentCount: number;
+    capacity: number;
+    departureAt: string;
+    isExpired: boolean;
+  }
+
+  export interface CommunityPostSummary extends BasePostSummary {
+    type: 'COMMUNITY';
+    commentCount: number;
+    createdAt: string;
+  }
+
+  export type PostSummary =
+    | CompanionPostSummary
+    | CommunityPostSummary;
+
+  ---
+
+  export interface PostListProps {
+    posts: PostSummary[];
+    status?: AsyncStatus;
+    errorMessage?: string;
+    hasNextPage?: boolean;
+    onPostSelect?: (post: PostSummary) => void;
+    onRetry?: () => void;
+    onLoadMore?: () => void;
+    className?: string;
+  }
+  ```
+
+  **Props 설명**
+
+  | Prop / 타입 필드 | 설명 |
+  |---|---|
+  | posts | 화면에 렌더링할 게시글 요약 배열이다. 목록 데이터의 소유자는 상위 Query/컨테이너다. |
+  | status | 초기 로딩·성공·실패 화면을 선택하기 위한 요청 상태다. |
+  | errorMessage | 실패 상태에서 표시할 사용자 안내 문구다. |
+  | hasNextPage | 다음 페이지 존재 여부다. false이면 추가 로딩 trigger를 표시하지 않는다. |
+  | onPostSelect | 선택한 게시글 전체 요약을 부모에 전달한다. |
+  | onRetry | 현재 조회의 재시도 요청을 부모에 전달한다. |
+  | onLoadMore | 다음 페이지를 불러오도록 부모에 요청한다. |
+  | className | 목록 외곽의 추가 스타일이다. |
+  | PostAuthor.nickname / profileImageUrl | 작성자 표시 이름과 프로필 URL이며 이미지가 없으면 null이다. |
+  | BasePostSummary.id / title / author / distanceM | 게시글 식별자·제목·작성자·미터 단위 거리다. |
+  | CompanionPostSummary.type / currentCount / capacity / departureAt / isExpired | 동행 유형 식별값·현재 인원·정원·출발 시각·만료 여부다. |
+  | CommunityPostSummary.type / commentCount / createdAt | 커뮤니티 유형 식별값·댓글 수·작성 시각이다. |
+  | PostSummary | type으로 두 요약 타입을 구분하는 union이다. |
+
+  **내부 상태 상세**
+
+  posts를 별도 내부 배열에 복제하거나 내부에서 fetch하지 않는다. status와 posts.length로 로딩/오류/빈 목록/항목 표시를 결정한다. 선택·재시도·더보기는 callback만 호출한다. IntersectionObserver 및 추가 요청 진행 상태는 목록 컨테이너나 상위 훅에서 관리하고, 관찰 대상 해제 시 observer를 정리한다.
+
+
+- 내부 상태 & 이벤트
+  - 목록 데이터는 내부에서 fetch하지 않는다.
+  - status가 loading이면 skeleton, error이면 오류 상태, 빈 배열이면 empty state를 표시한다.
+  - onPostSelect, onRetry, onLoadMore 이벤트를 상위로 전달한다.
+   - IntersectionObserver는 목록 컨테이너 또는 상위 hook에서 관리한다.
+
+- 사용 예시
+```ts
+<PostList
+  posts={posts}
+  status={query.status}
+  hasNextPage={query.hasNextPage}
+  onPostSelect={(post) => navigate(`/posts/${post.id}`)}
+  onRetry={query.refetch}
+  onLoadMore={query.fetchNextPage}
+/>
+```
+
+- 스타일링
+  - skeleton은 실제 Post와 동일한 높이 구조를 유지한다.
+  - 목록의 제목은 aria-label 또는 상위 heading으로 제공한다.
+
+- 에러 처리 / 엣지 케이스
+  - 게시글이 없을 때 오류 상태와 구분되는 empty state를 표시한다.
+  - 중복 id가 있어도 React key 충돌이 나지 않도록 데이터 정합성을 상위에서 검증한다.
+  - hasNextPage가 false이면 load more trigger를 렌더링하지 않는다.
+
+- Storybook
+  - 게시글 1개
+  - 게시글 여러 개
+  - 로딩 skeleton
+  - 빈 목록
+  - 오류 및 재시도 상태
+  - 다음 페이지 로딩 상태
+  - 긴 제목/긴 본문 미리보기
+
+### PostItem : 게시글 리스트 안에 들어가는 하나의 항목 컴포넌트
+- 역할
+  - 게시글 목록에서 프로필이미지, 제목, 출발시간/위치, 참여자 수/댓글 수를 표시한다.
+  - 항목 선택을 이벤트로 전달한다.
+  - 게시글 상세 데이터 조회나 라우팅은 담당하지 않는다.
+
+- props & Interface
+  ```ts
+  export interface PostItemProps {
+    post: PostSummary;
+    onSelect?: (post: PostSummary) => void;
+    className?: string;
+  }
+
+  export interface CompanionPostProps {
+    post: CompanionPostSummary;
+    onSelect?: (post: CompanionPostSummary) => void;
+    className?: string;
+  }
+
+  export interface CommunityPostProps {
+    post: CommunityPostSummary;
+    onSelect?: (post: CommunityPostSummary) => void;
+    className?: string;
+  }
+  ```
+
+  **Props 설명**
+
+  | Prop / 타입 필드 | 설명 |
+  |---|---|
+  | post | 렌더링할 PostSummary다. type으로 유형별 컴포넌트와 표시 필드를 구분한다. |
+  | onSelect | 선택한 post를 상위에 전달한다. 생략 시 선택 이벤트를 전달하지 않는다. |
+  | className | 항목 외곽의 추가 스타일이다. |
+  | CompanionPostProps.post / onSelect | 동행 요약만 받으며 callback도 같은 타입을 전달한다. |
+  | CommunityPostProps.post / onSelect | 커뮤니티 요약만 받으며 callback도 같은 타입을 전달한다. |
+
+  **내부 상태 상세**
+
+  내부 선택/상세 데이터 상태를 두지 않는다. post.type에서 CompanionPost 또는 CommunityPost를 결정하고 각 유형의 전용 필드를 표시한다. 클릭하면 현재 props의 post를 전달한다. 제목·작성자 fallback은 API 변환 계층, 프로필 실패는 Avatar가 처리한다.
+
+
+- 내부 상태 & 이벤트
+  - post.type을 확인해 CompanionPost 또는 CommunityPost를 렌더링한다. TypeScript가 각 variant의 전용 필드를 자동으로 좁혀준다.
+  - 제목·본문 영역 클릭은 onSelect(post)를 호출한다.
+
+- 사용 예시
+```ts
+<PostItem
+  post={post}
+  onSelect={(selectedPost) => navigate(`/posts/${selectedPost.id}`)}
+/>
+```
+
+- 스타일링
+  - li 안에서 콘텐츠 영역과 액션 영역을 구분한다.
+  - 클릭 가능한 전체 영역은 키보드 focus가 가능해야 한다.
+  - 제목은 1줄, 디자인 정책에 따른 line clamp를 적용한다.
+
+- 에러 처리 / 엣지 케이스
+  - 작성자 이미지 실패는 Avatar가 처리한다.
+  - 제목이나 작성자 닉네임이 비어 있으면 API 변환 계층에서 fallback을 제공한다.
+  - COMMUNITY의 commentCount가 0이면 0을 표시한다.
+
+- Storybook
+  - COMPANION 게시글
+  - COMMUNITY 게시글
+  - 긴 제목·본문
+  - 이미지가 없는 작성자
+
+### BottomSheet : 바텀시트
+- 역할
+  - 모바일 중심의 하단 패널을 제공한다.
+  - Base UI Drawer의 focus management, escape, backdrop, portal, swipe 동작을 사용한다.
+  - 내용은 children으로 전달받고, 데이터 조회는 담당하지 않는다.
+
+- props & Interface
+
+  ```ts
+  export type BottomSheetSnapPoint = number | string;
+
+  export interface BottomSheetProps {
+    open?: boolean;
+    defaultOpen?: boolean;
+    onOpenChange?: (open: boolean) => void;
+
+    snapPoints?: BottomSheetSnapPoint[];
+    defaultSnapPoint?: BottomSheetSnapPoint | null;
+    snapPoint?: BottomSheetSnapPoint | null;
+    onSnapPointChange?: (snapPoint: BottomSheetSnapPoint | null) => void;
+
+    title: ReactNode;
+    description?: ReactNode;
+    children: ReactNode;
+    showViewAllButton?: boolean;
+    onViewAll?: () => void;
+    className?: string;
+  }
+  ```
+
+  **Props 설명**
+
+  | Prop / 타입 필드 | 설명 |
+  |---|---|
+  | open | 외부에서 제어하는 열림 상태다. |
+  | defaultOpen | 비제어 사용 시 최초 열림 값이다. 이후 변경을 지시하는 값은 아니다. |
+  | onOpenChange | 열기/닫기 요청을 부모에 알린다. |
+  | snapPoints | 시트가 멈출 수 있는 높이 목록이다. |
+  | defaultSnapPoint | 비제어 사용 시 최초 snap 위치다. |
+  | snapPoint | 부모가 제어하는 현재 snap 위치다. |
+  | onSnapPointChange | 드래그 등으로 변경된 snap 위치를 부모에 알린다. |
+  | title | Drawer.Title에 연결되는 필수 제목이다. |
+  | description | 선택적인 설명. 없으면 Drawer.Description을 렌더링하지 않는다. |
+  | children | 시트 안에 표시할 콘텐츠다. |
+  | showViewAllButton | 전체보기 버튼 표시 여부다. |
+  | onViewAll | 전체보기 클릭 시 목록 페이지 이동을 부모에 요청한다. 표시할 때 함께 전달한다. |
+  | className | 시트 외곽의 추가 스타일이다. |
+
+  **내부 상태 상세**
+
+  open 또는 snapPoint가 제공되면 부모 값을 기준으로 표시하고 변경 요청은 callback으로 전달한다. defaultOpen/defaultSnapPoint는 비제어 모드 초기화에만 사용한다. 드래그 진행·focus·Escape·backdrop·swipe 처리는 Base UI Drawer가 관리한다. 내용의 조회 상태는 children의 소유자가 관리하며 시트가 복제하지 않는다. 전체보기 이벤트는 snap 변화와 별개다.
+
+
+- 내부 상태 & 이벤트
+  - onOpenChange는 열림·닫힘을 상위에 전달한다.
+  - Escape, backdrop 클릭, drawer swipe로 닫힐 수 있다.
+  - snapPoints로 바텀시트가 멈출 수 있는 높이를 지정한다.
+  - defaultSnapPoint를 사용하면 바텀시트가 처음 열릴 때 일부 높이만 표시할 수 있다.
+  - showViewAllButton이 true이면 onViewAll을 호출하는 전체보기 버튼을 표시한다. 이 버튼은 전체 목록 페이지 이동을 요청한다.
+
+- 사용 예시
+```ts
+<BottomSheet
+  defaultOpen
+  snapPoints={['240px', 1]}
+  defaultSnapPoint="240px"
+  title="주변 게시글"
+  showViewAllButton
+  onViewAll={() => navigate('/posts')}
+>
+  <PostList posts={posts} />
+</BottomSheet>
+```
+
+- 스타일링
+  - Drawer.Popup은 하단 고정, 상단 radius를 사용한다.
+  - 부분 오픈 상태와 전체 오픈 상태의 snap point를 디자인 토큰으로 관리한다.
+  - 바텀시트 위쪽의 막대 모양 drag handle은 “이 영역을 위아래로 끌 수 있다”는 시각적 안내일 뿐, 닫기 버튼 역할을 하면 안 된다.
+  - 긴 콘텐츠는 내부 scroll 영역으로 분리하고 body scroll은 잠근다.
+  - 하단 safe area를 env(safe-area-inset-bottom)으로 보정한다.
+
+- 에러 처리 / 엣지 케이스
+  - title은 필수이며 Drawer.Title에 연결한다.
+  - description이 없으면 Drawer.Description을 렌더링하지 않는다.
+  - showViewAllButton이 true이면 onViewAll을 함께 전달해야 한다.
+
+- Storybook
+  - 기본 
+  - 초기 부분 오픈 상태
+  - snap point 간 드래그 확장
+  - 긴 콘텐츠
+  - 전체보기 버튼 표시 및 페이지 이동
+  - backdrop/Escape 닫기
+  - swipe 닫기
+
+### Logo : 서비스 로고
+- 역할
+  - 서비스의 심볼 또는 워드마크를 일관된 크기와 비율로 표시한다.
+  - 링크 이동은 href 또는 상위 click handler로 제공한다.
+
+
+- props & Interface
+
+  ```ts
+  export type LogoVariant = 'full' | 'symbol';
+  export type LogoSize = 'sm' | 'md' | 'lg';
+
+  export interface LogoProps {
+    variant?: LogoVariant;
+    size?: LogoSize;
+    href?: string;
+    alt?: string;
+    className?: string;
+  }
+  ```
+
+  **Props 설명**
+
+  | Prop / 타입 필드 | 설명 |
+  |---|---|
+  | variant | full은 전체 로고, symbol은 심볼 표현이다. |
+  | size | sm/md/lg 크기 토큰을 선택한다. |
+  | href | 있으면 링크로 렌더링하며 이동 대상이 된다. |
+  | alt | 이미지 대체 텍스트다. 장식용 로고는 빈 문자열을 사용할 수 있다. |
+  | className | 로고 외곽의 추가 스타일이다. |
+
+  **내부 상태 상세**
+
+  변경 가능한 내부 상태는 없다. variant/size/href에서 표시 형태를 계산한다. 링크 이동과 클릭 처리 책임은 링크 또는 상위에 있으며 Logo가 별도 라우팅 상태를 저장하지 않는다.
+
+
+- 내부 상태 & 이벤트
+  - 내부 상태는 없다.
+  - href가 있으면 anchor로 렌더링하고, 없으면 span 또는 div로 렌더링한다.
+  - 로고 클릭에 따른 라우팅은 링크 또는 상위 라우터에 위임한다.
+
+- 사용 예시
+```ts
+<Logo variant="full" size="md" href="/" alt="서비스 홈" />
+```
+- 스타일링
+  - symbol은 정사각형, full은 고정 aspect ratio를 유지한다.
+  - SVG를 사용할 경우 display: block과 aria-hidden 정책을 일관되게 적용한다.
+
+- 에러 처리 / 엣지 케이스
+  - 장식용 로고는 alt="" 또는 aria-hidden="true"를 사용한다.
+  - 링크 로고에는 의미 있는 accessible name을 제공한다.
+  - 로고 asset이 로드되지 않아도 레이아웃이 무너지지 않도록 intrinsic size를 지정한다.
+
+- Storybook
+  - full/symbol 변형
+  - sm/md/lg 크기
+
+### RetryNotice : 요청 불러오기 실패 시 재시도 제공 안내 패널
+- 역할
+  - 데이터 요청 실패를 화면 상단에서 안내하고 다시 시도할 수 있는 action을 제공한다.
+  - 실제 재요청은 onRetry를 호출해 상위에 위임한다.
+
+- props & Interface
+  ```ts
+  export type RetryNoticeStatus = 'error' | 'retrying';
+
+  export interface RetryNoticeProps {
+    visible: boolean;
+    status: RetryNoticeStatus;
+    onRetry: () => void | Promise<void>;
+    message: ReactNode;
+    retryLabel?: string;
+    className?: string;
+  }
+  ```
+
+  **Props 설명**
+
+  | Prop / 타입 필드 | 설명 |
+  |---|---|
+  | visible | 안내 패널 표시 여부다. false이면 렌더링하지 않는다. |
+  | status | error는 재시도 가능한 오류 상태, retrying은 재요청 진행 상태다. |
+  | onRetry | 재시도 버튼 활성화 시 호출하는 부모 함수다. |
+  | message | 실패 원인과 조치를 설명하는 콘텐츠다. |
+  | retryLabel | 재시도 버튼 문구를 지정한다. |
+  | className | 안내 패널 외곽의 추가 스타일이다. |
+
+  **내부 상태 상세**
+
+  visible/status는 부모나 요청 훅이 관리한다. error에서 클릭하면 onRetry를 호출하고, 부모가 retrying으로 전환하면 버튼을 잠근다. 성공은 부모의 visible=false로 숨기고, 재실패는 error와 새 message로 표시한다. 별도 닫기/Escape/backdrop 상태는 없다.
+
+
+- 내부 상태 & 이벤트
+  - visible과 status는 요청 hook 또는 상위 컨테이너에서 상태를 관리한다.
+  - visible이 false이면 렌더링하지 않는다.
+  - Retry 클릭 시 onRetry를 호출하고 retrying 상태에서는 버튼을 비활성화한다.
+  - 재시도 요청이 성공하면 상위에서 visible={false}로 변경해 자동으로 숨긴다.
+  - 별도의 닫기 버튼, Escape close, backdrop close 이벤트는 제공하지 않는다.
+
+- 사용 예시
+```ts
+const shouldShowRetry =
+  query.status === 'error' || query.status === 'loading';
+
+<RetryNotice
+  visible={shouldShowRetry}
+  status={query.status === 'loading' ? 'retrying' : 'error'}
+  onRetry={query.refetch}
+  message="게시글을 불러오지 못했어요. 잠시 후 다시 시도해 주세요."
+/>
+```
+
+- 스타일링
+  - 화면 상단에 오류 아이콘, 안내 문구, 재시도 버튼을 수직으로 배치한다.
+  - 오류 안내 컨테이너에는 role="alert" 또는 aria-live="assertive"를 적용한다.
+  - retrying 중에는 retry label을 다시 불러오는 중…으로 변경한다.
+  - 일반 콘텐츠와 시각적으로 구분하되 페이지 이용을 막는 backdrop은 사용하지 않는다.
+
+- 에러 처리 / 엣지 케이스
+  - 연속 재시도 시 loading lock을 적용한다.
+  - 네트워크 오류와 권한 오류를 같은 문구로 뭉뚱그리지 않는다.
+  - 재시도 자체가 실패하면 안내 영역을 유지하고 최신 오류 메시지를 상위에서 갱신한다.
+  - visible이 true인데 status가 retrying이면 버튼은 비활성화되어야 한다.
+  - 오류가 해결된 뒤에만 상위에서 visible을 false로 변경한다.
+
+- Storybook
+  - 기본 오류
+  - 재시도 loading
+  - 재시도 성공 후 닫힘
+  - 재시도 실패
+  - 긴 안내 문구
+  - retry button disabled 상태
+
+### LocationPermissionModal : 위치정보 허용 유도 모달
+- 역할
+  - 위치 기능에 필요한 권한과 사용 목적을 안내한다.
+  - Base UI Dialog를 사용한다.
+  - 브라우저 권한 요청은 사용자의 명시적인 버튼 클릭에서 onRequestPermission을 호출한다.
+
+- props & Interface
+  ```ts
+  export type LocationPermissionStatus =
+    | 'prompt' // 아직 위치 권한을 요청하지 않은 상태
+    | 'requesting' // 사용자가 허용 버튼을 눌러 권한 요청 중인 상태
+    | 'granted' // 위치 권한이 허용된 상태
+    | 'denied' // 사용자가 위치 권한을 거부한 상태
+    | 'unavailable';  // 브라우저 미지원, HTTPS 아님 등으로 위치 기능을 사용할 수 없는 상태
+
+  export interface LocationPermissionModalProps {
+    open: boolean;
+    onOpenChange: (open: boolean) => void;
+    onRequestPermission: () => void | Promise<void>;
+    status?: LocationPermissionStatus;
+    errorMessage?: string;
+    className?: string;
+  }
+  ```
+
+  **Props 설명**
+
+  | Prop / 타입 필드 | 설명 |
+  |---|---|
+  | open | 부모가 제어하는 모달 열림 상태다. |
+  | onOpenChange | 닫기 등 열림 상태 변경 요청을 부모에 전달한다. |
+  | onRequestPermission | 사용자가 허용 버튼을 눌렀을 때 위치 권한 요청을 실행한다. |
+  | status | prompt/requesting/granted/denied/unavailable에 따라 설명과 버튼 상태를 정한다. |
+  | errorMessage | 권한 요청 실패 또는 환경 문제 안내다. |
+  | className | 모달 외곽의 추가 스타일이다. |
+
+  **내부 상태 상세**
+
+  권한 상태는 위치 훅이 Permissions/Geolocation API 결과로 관리한다. prompt에서 허용 클릭 시 requesting, 결과에 따라 granted/denied/unavailable로 전환한다. requesting 동안 중복 요청을 막고 granted일 때 부모가 닫는다. 모달 mount 자체로 권한을 요청하지 않는다. 권한 허용 뒤 좌표 취득 실패는 권한 거부와 구분한다. Dialog focus 상태는 Base UI가 관리한다.
+
+
+- 내부 상태 & 이벤트
+  -  위치 관련 hook 또는 부모 컴포넌트가 브라우저의 Permissions API와 Geolocation API 결과를 바탕으로 권한 상태를 관리한다.  - 허용 버튼은 onRequestPermission을 호출한다.
+  - requesting 중 중복 요청을 막는다.
+  - 권한 허용 시 상위에서 모달을 닫는다.
+
+- 사용 예시
+```ts
+
+<LocationPermissionModal
+  open={locationPermission === 'prompt' || locationPermission === 'denied'}
+  onOpenChange={setPermissionModalOpen}
+  onRequestPermission={requestLocationPermission}
+  status={locationPermission}
+  errorMessage="브라우저 설정에서 위치 권한을 허용해 주세요."
+/>
+
+```
+
+- 스타일링
+  - 위치 아이콘, 사용 목적, 허용 버튼, 나중에 하기 버튼을 명확히 구분한다.
+  - 개인정보 안내는 본문에서 읽을 수 있는 대비와 크기로 제공한다.
+  - denied 상태에서는 브라우저 설정으로 이동해야 할 수 있다는 안내를 추가한다.
+
+- 에러 처리 / 엣지 케이스
+  - HTTPS가 아니거나 브라우저가 Geolocation API를 지원하지 않으면 unavailable을 표시한다.
+  - 권한 요청을 모달 mount 시 자동 호출하지 않는다.
+  - 사용자가 거절한 경우 계속 반복해서 강제 노출하지 않고, 상위에서 재노출 정책을 결정한다.
+  - 허용됐지만 위치 취득에 실패한 경우 permission 오류와 위치 취득 오류를 구분한다.
+
+- Storybook
+  - prompt
+  - requesting
+  - granted
+  - denied
+  - unavailable
+  - 긴 오류 메시지
+
+### Badge : 뱃지 컴포넌트
+- 역할
+  - 상태, 카테고리, 숫자 등 짧은 보조 정보를 표시한다.
+
+- props & Interface
+  ```ts
+  export type BadgeVariant = 'neutral' | 'primary' | 'success' | 'warning' | 'danger';
+  export type BadgeSize = 'sm' | 'md';
+
+  export interface BadgeProps {
+    children: ReactNode;
+    variant?: BadgeVariant;
+    size?: BadgeSize;
+    className?: string;
+    'aria-label'?: string;
+  }
+  ```
+
+  **Props 설명**
+
+  | Prop / 타입 필드 | 설명 |
+  |---|---|
+  | children | 상태/카테고리/숫자 등 표시 내용이다. |
+  | variant | neutral/primary/success/warning/danger 의미에 따른 시각 표현이다. |
+  | size | sm/md 크기를 지정한다. |
+  | className | 뱃지 외곽의 추가 스타일이다. |
+  | aria-label | 축약 문구 등 시각 텍스트를 보완하는 접근성 이름이다. |
+
+  **내부 상태 상세**
+
+  내부 React 상태나 클릭 처리 상태를 두지 않는다. children/variant/size 변경이 그대로 표시 변경이 된다. 빈 children 처리와 긴 문구 제한은 기존 명세를 따른다.
+
+
+- 사용 예시
+```ts
+<Badge variant="success" size="sm">수락됨</Badge>
+```
+
+- 스타일링
+  - 짧은 텍스트 기준으로 line-height와 padding을 고정한다.
+  - 긴텍스트는 기본적으로 줄바꿈하지 않고 상위에서 문구를 제한한다.
+
+- 에러 처리 / 엣지 케이스
+  - 빈 children은 렌더링하지 않거나 개발 환경 warning을 남긴다.
+
+- Storybook
+  - variant 전체
+  - sm/md 크기
+  - 긴 텍스트
+
+### Button : 버튼 공통 컴포넌트
+- 역할
+  - 서비스 전반에서 사용하는 버튼의 의미, 상태, 크기, 시각 스타일을 통일한다.
+  - Base UI Button을 기반으로 만든다.
+  - 페이지 이동 링크는 Button이 아니라 anchor 또는 라우터 Link를 사용한다.
+
+- props & Interface
+  ```ts
+  export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger';
+  export type ButtonSize = 'sm' | 'md' | 'lg';
+
+  export interface ButtonProps
+    extends Omit<ComponentPropsWithoutRef<'button'>, 'className'> {
+    variant?: ButtonVariant;
+    size?: ButtonSize;
+    loading?: boolean;
+    className?: string;
+  }
+  ```
+
+  **Props 설명**
+
+  | Prop / 타입 필드 | 설명 |
+  |---|---|
+  | variant | primary/secondary/ghost/danger 시각 위계를 지정한다. |
+  | size | sm/md/lg 크기와 padding을 지정한다. |
+  | loading | 요청 진행 상태다. 중복 클릭 방지와 로딩 표시의 입력이다. |
+  | className | 버튼 외곽의 추가 스타일이다. |
+  | children (상속) | 버튼 내부 텍스트 또는 아이콘이다. |
+  | disabled (상속) | 버튼 실행 불가 상태다. |
+  | onClick (상속) | 클릭 이벤트를 부모로 전달한다. |
+  | type (상속) | button/submit/reset 역할이다. 폼 제출 버튼은 submit을 명시한다. |
+  | aria-label 및 나머지 button 속성 (상속) | 접근성 이름, name, form 등 native button 속성을 전달한다. |
+
+  **내부 상태 상세**
+
+  비동기 요청 상태는 부모 소유다. loading 또는 disabled에서 실행 가능 여부를 계산하며 버튼 내부에서 동일 요청 상태를 복제하지 않는다. hover/focus/active는 Base UI와 DOM이 관리한다. 요청 완료/실패에 따른 loading 해제와 안내는 부모가 처리한다.
+
+
+- 내부 상태 & 이벤트
+  - Base UI Button에 disabled, focusableWhenDisabled, onClick을 전달한다.
+  - loading이면 중복 클릭을 막고 loading indicator와 accessible label을 표시한다.
+  - submit button은 type="submit"을 명시적으로 전달한다.
+  - 비동기 처리 완료와 오류는 부모가 관리한다.
+
+- 사용 예시
+
+```ts
+<Button variant="primary" size="md" onClick={handleSubmit}>
+  저장하기
+</Button>
+```
+
+- 스타일링
+  - hover, active, focus-visible, disabled, loading 상태를 제공한다.
+  - icon-only button은 고정 정사각형 크기와 필수 aria-label을 사용한다.
+
+- 에러 처리 / 엣지 케이스
+  - loading 상태에서 label이 사라져 accessible name이 없어지지 않도록 aria-labelledby 또는 숨김 label을 제공한다.
+  - Button으로 anchor를 흉내 내지 않는다.
+  - disabled 상태에서도 상태 설명이 필요한 경우 tooltip 또는 별도 안내를 사용한다.
+
+- Storybook
+  - variant 전체
+  - sm/md/lg
+  - hover/focus/active/disabled
+  - loading
+  - icon-only
+
+### BottomModal : 게시글 상세정보 확인 모달
+- 역할
+  - 게시글 목록 또는 지도에서 선택한 게시글의 상세 정보를 하단 패널로 보여준다.
+
+- props & Interface
+
+  ```ts
+  export interface BottomModalProps {
+    open: boolean;
+    onOpenChange: (open: boolean) => void;
+    onViewDetail: () => void;
+    children: ReactNode;
+    className?: string;
+  }
+  ```
+
+  **Props 설명**
+
+  | Prop / 타입 필드 | 설명 |
+  |---|---|
+  | open | 상세 패널의 표시 여부다. 부모가 현재 값을 관리한다. |
+  | onOpenChange | 닫기 버튼 등에서 false를 전달해 부모에 닫기를 요청한다. |
+  | onViewDetail | 상세 보기 버튼 클릭 시 실행한다. 실제 페이지 이동은 부모가 담당한다. |
+  | children | 부모가 선택한 상세 내용 또는 로딩/오류 UI다. |
+  | className | 패널 외곽의 추가 스타일이다. |
+
+  **내부 상태 상세**
+
+  별도 내부 open 상태를 두지 않는 제어형이다. 닫기 버튼은 onOpenChange(false), 상세 보기 버튼은 onViewDetail을 호출한다. 선택된 게시글과 조회 상태는 부모/children이 소유하며 이 컴포넌트는 fetch하지 않는다. 상세 보기 이후 닫힘 여부도 부모가 결정한다.
+
+
+- 내부 상태 & 이벤트
+  - 바텀모달의 열림 상태는 부모 컴포넌트가 관리한다. 부모는 open으로 현재 상태를 전달하고, 모달의 닫기 요청은 onOpenChange를 통해 전달받는다.
+  - 닫기 버튼은 항상 렌더링하며, 클릭 시 onOpenChange(false)를 호출한다.
+  - 상세 보기 버튼은 항상 렌더링하며, 클릭 시 onViewDetail을 호출한다.
+  - onViewDetail에서 라우팅을 실행할 수 있지만, 실제 라우팅은 상위 컴포넌트가 담당한다.
+  - 게시글 데이터 조회나 내부 fetch는 하지 않고 children만 렌더링한다.
+
+- 사용 예시
+```ts
+<BottomModal
+  open={selectedPost !== null}
+  onOpenChange={(open) => !open && setSelectedPost(null)}
+  onViewDetail={() => {
+    if (selectedPost) {
+      navigate(`/posts/${selectedPost.id}`);
+    }
+  }}
+>
+  <PostDetailPreview post={selectedPost} />
+</BottomModal>
+```
+
+- 스타일링
+  - 화면 좌우에 margin을 두고 하단 네비게이션 위에 떠 있는 floating card 형태로 배치한다.
+  - 카드 하단은 화면 끝에 연결하지 않고, 하단 네비게이션과 일정한 간격을 둔다.
+  - 상단 영역에 닫기 버튼과 상세 보기 버튼을 항상 배치한다.
+  - 닫기 버튼은 aria-label="닫기", 상세 보기 버튼은 aria-label="상세 페이지로 이동"을 제공한다.
+  - children 영역은 사용처에서 필요한 UI를 자유롭게 구성한다.
+  - 카드에는 shadow를 적용해 배경 지도와 구분한다.
+  - 하단 위치는 하단 네비게이션 높이와 safe area를 함께 고려한다.
+
+- 에러 처리 / 엣지 케이스
+  - children은 필수이며, 선택된 게시글이 없을 때의 empty/unavailable UI도 상위에서 전달한다.
+  - onViewDetail은 필수이므로 상세 보기 버튼이 동작하지 않는 상태를 허용하지 않는다.
+  - 상세 보기 버튼 클릭 후 모달을 닫을지 여부는 상위 라우팅 정책에서 결정한다.
+  - children 내부의 요청 상태나 오류는 해당 children 컴포넌트가 처리한다.
+
+- Storybook
+
+  - 닫기 버튼 동작
+  - 상세 보기 버튼을 통한 상세 페이지 이동
+  - 긴 콘텐츠
+
+### Input : 공통 인풋 컴포넌트 - 댓글, 글작성에 사용
+- 역할
+  - 댓글, 글작성 등 단일 행 문자열 입력을 담당하는 순수 input 컴포넌트다.
+  - label, description, error layout은 담당하지 않는다.
+  - 입력값은 Base UI convention에 맞춰 value와 onValueChange로 관리한다.
+  - 여러 줄 입력은 별도 Textarea 컴포넌트로 분리한다.
+
+- props & Interface
+
+  ```ts
+  export type InputSize = 'sm' | 'md' | 'lg';
+
+  export interface InputProps
+    extends Omit<
+      ComponentPropsWithoutRef<'input'>,
+      'size' | 'className' | 'value' | 'defaultValue' | 'onChange'
+    > {
+    value: string;
+    onValueChange: (value: string) => void;
+    size?: InputSize;
+    className?: string;
+  }}
+  ```
+
+  **Props 설명**
+
+  | Prop / 타입 필드 | 설명 |
+  |---|---|
+  | value | 현재 입력 문자열이다. 부모가 관리한다. |
+  | onValueChange | 변경된 문자열을 부모에 전달한다. DOM 이벤트 자체가 아닌 문자열을 받는다. |
+  | size | sm/md/lg 시각 크기이며 native input의 size 속성을 대신한다. |
+  | className | 실제 input의 추가 스타일이다. |
+  | name / id (상속) | 폼 필드 이름과 label 연결에 사용하는 ID다. |
+  | placeholder / maxLength (상속) | 입력 힌트와 도메인에서 지정한 입력 길이 제한이다. |
+  | disabled / readOnly (상속) | 사용 불가/수정 금지 상태다. |
+  | onBlur 및 aria-* (상속) | 포커스 이탈 이벤트와 접근성 정보를 상위 폼에 연결한다. |
+  | 그 밖의 native input 속성 (상속) | Omit에 명시한 속성 외에는 일반 input 속성을 전달할 수 있다. |
+
+  **내부 상태 상세**
+
+  value를 내부 useState에 복제하지 않는다. 타이핑 결과를 onValueChange로 전달하고 부모의 새 value를 표시한다. focus/disabled 등은 Base UI/DOM 상태로 표현한다. trim·금칙어·검증 오류·제출 여부는 상위 form/InputField가 소유한다.
+
+
+- 내부 상태 & 이벤트
+  - value는 현재 입력값이고, onValueChange는 변경된 문자열을 상위에 전달한다.
+  - validation과 submit은 부모 form, InputField, 또는 form library에서 처리한다.
+
+- 사용 예시
+```ts
+<Input
+  name="comment"
+  value={comment}
+  onValueChange={setComment}
+  placeholder="댓글을 입력해 주세요"
+  maxLength={300}
+/>
+```
+
+- 스타일링
+  - input control 자체의 크기, border, background, typography를 관리한다.
+  - data-focused, data-disabled, data-invalid 등 Base UI 상태 속성을 selector로 활용한다.
+  - 입력창 높이는 size별로 고정해 레이아웃 이동을 방지한다.
+
+- 에러 처리 / 엣지 케이스
+  - 단독으로 사용할 때는 상위 label 또는 aria-label을 통해 accessible name을 제공한다.
+  - 문자열 trim, 최대 길이, 금칙어 검사는 컴포넌트가 아닌 도메인 validation에서 처리한다.
+  - value와 onValueChange는 항상 함께 전달한다.
+
+- Storybook
+  - default
+  - disabled
+  - sm/md/lg
+  - placeholder
+
+### InputField : label과 validation을 포함한 인풋 필드
+- 역할
+  - Input과 Base UI Field를 조합해 label, description, error를 제공한다.
+  - InputField가 label 연결, 오류 상태 표시, 오류 메시지 연결 같은 반복적인 접근성 처리를 공통으로 담당한다.
+  - 실제 입력값과 validation 결과는 상위 컴포넌트에 전달한다.
+
+- props & Interface
+  ```ts
+  export interface InputFieldProps
+    extends Omit<InputProps, 'className'> {
+    label: ReactNode;
+    description?: ReactNode;
+    errorMessage?: ReactNode;
+    className?: string;
+    inputClassName?: string;
+  }
+  ```
+
+  **Props 설명**
+
+  | Prop / 타입 필드 | 설명 |
+  |---|---|
+  | InputProps (상속) | value/onValueChange/size와 native input 속성을 내부 Input에 전달한다. |
+  | label | 필수 입력 이름이다. Field.Label로 input과 연결한다. |
+  | description | 입력 방법을 설명하는 선택 안내다. |
+  | errorMessage | 부모가 전달하는 검증 오류다. 있으면 invalid 표시와 오류 메시지 연결에 사용한다. |
+  | className | Field wrapper의 추가 스타일이다. |
+  | inputClassName | 내부 Input control의 추가 스타일이다. |
+
+  **내부 상태 상세**
+
+  입력값과 검증 결과를 자체 계산하거나 저장하지 않는다. Field.Root/Label/Description/Error와 Input을 조합한다. errorMessage에서 invalid 표시를 파생하고 value/onValueChange는 그대로 전달한다. focus와 메시지 연결은 Base UI Field가 관리한다.
+
+
+- 내부 상태 & 이벤트
+  - Field.Root, Field.Label, Field.Description, Field.Error와 Input을 조합한다.
+  - label은 필수로 받아 input의 accessible name을 보장한다.
+  - errorMessage가 있으면 Field를 invalid 상태로 표시하고 error message를 연결한다.
+  - value와 onValueChange는 내부 Input으로 그대로 전달한다.
+
+- 사용 예시
+```ts
+<InputField
+  name="comment"
+  label="댓글"
+  value={comment}
+  onValueChange={setComment}
+  description="최대 300자까지 입력할 수 있어요."
+  errorMessage={commentError}
+  placeholder="댓글을 입력해 주세요"
+  maxLength={300}
+/>
+```
+
+- 스타일링
+  - error 상태에서는 input의 aria-invalid와 error message 연결을 보장한다.
+  - className은 field wrapper, inputClassName은 실제 input control에 적용한다.
+  - Field 상태에 따라 data-invalid, data-focused, data-disabled 스타일을 적용한다.
+
+- 에러 처리 / 엣지 케이스
+  - description과 error가 동시에 있을 수 없다.
+
+- Storybook
+  - label만 있는 기본 필드
+  - description
+  - error 상태
+  - disabled/readOnly
+  - 긴 label
+  - 긴 error message
+  - sm/md/lg
+
+### Toast : 토스트 컴포넌트
+- 역할
+  - 저장 성공, 요청 실패, 복사 완료 등 일시적인 상태 피드백을 제공한다.
+  - Base UI Toast.Provider, Toast.useToastManager 또는 global manager를 사용한다.
+  - 토스트 내용은 한 줄의 content로만 제공한다.
+  - 긴 오류 내용이나 사용자의 즉시 확인이 필요한 내용은 Dialog를 사용한다.
+
+- props & Interface
+  ```ts
+  export type ToastVariant = 'info' | 'success' | 'warning' | 'error';
+
+  export interface ToastData {
+    content: string;
+    variant?: ToastVariant;
+    duration?: number;
+  }
+
+  export interface ToastProps extends ToastData {
+    id: string;
+  }
+  ```
+
+  **Props 설명**
+
+  | Prop / 타입 필드 | 설명 |
+  |---|---|
+  | ToastData.content | 사용자에게 보여 줄 한 줄 메시지다. |
+  | ToastData.variant | info/success/warning/error 의미를 지정한다. |
+  | ToastData.duration | 토스트 표시 시간이다. 시간 단위는 manager에 맞춰 밀리초로 전달한다. |
+  | ToastProps.id | 각 토스트를 식별해 닫거나 갱신할 때 사용하는 값이다. |
+
+  **내부 상태 상세**
+
+  앱 root의 Toast.Provider/manager가 토스트 목록과 생명주기를 소유한다. add로 생성하고 close/update/promise로 관리한다. 각 Toast가 별도 목록이나 중복 만료 timer를 만들지 않는다. duration 만료 제거는 manager가 수행하며 페이지 unmount에도 Provider는 유지한다. 동일 요청의 중복 토스트 방지는 요청 훅/상위 계층에서 처리한다.
+
+
+- 내부 상태 & 이벤트
+  - 앱 root에 하나의 Toast.Provider와 viewport를 둔다.
+  - toastManager.add, close, update, promise를 사용해 toast lifecycle을 관리한다.
+  - duration이 만료되면 Base UI toast manager가 토스트를 자동으로 제거한다.
+
+- 사용 예시
+```ts
+const toastManager = Toast.useToastManager();
+
+toastManager.add({
+  // app Toast wrapper의 content를 Base UI Toast.Description으로 매핑한다.
+  description: '저장했어요',
+  data: { variant: 'success' },
+});
+```
+
+- 스타일링
+  - 토스트 위치는 desktop/mobile 및 safe area를 고려한다.
+  - content는 한 줄로 표시하고, 긴 문구는 ellipsis로 제한한다.
+  - 여러 개가 쌓일 때 --toast-index, --toast-offset-y를 사용해 stack animation을 관리한다.
+
+- 에러 처리 / 엣지 케이스
+  - 토스트에 너무 긴 서버 오류 원문을 표시하지 않는다.
+  - content가 빈 문자열이면 토스트를 생성하지 않고 개발 환경 warning을 남긴다.
+  - 페이지가 unmount돼도 전역 Provider가 유지되는 위치에 둔다.
+  - 동일 요청에 대한 중복 토스트 방지는 API 요청 hook 또는 상위 상태 관리 계층에서 담당한다.
+
+- Storybook
+  - info/success/warning/error
+  - 한 줄 content
+  - stacked toast
+  - 긴 content ellipsis
+  - duration에 따른 자동 dismiss
+
+### Map : 공통 지도영역 컴포넌트
+- 역할
+  - 카카오맵 SDK의 지도 생성·표시 영역과 공통 lifecycle을 캡슐화한다.
+  - 중심 좌표, 지도 level, children overlay를 받아 MyLocationMarker, CompanionPin, CommunityPin을 표시한다. 
+  - 위치 조회, 게시글 fetch, 권한 요청은 담당하지 않는다.
+  - 지도 SDK의 Map 인스턴스를 context로 제공해 자식 overlay 컴포넌트가 지도에 연결될 수 있도록 한다.
+
+- props & Interface
+
+  ```ts
+  export interface MapProps {
+    center: MapCoordinate;
+    level: number;
+    children?: ReactNode;
+    className?: string;
+  }
+  ```
+
+  **Props 설명**
+
+  | Prop / 타입 필드 | 설명 |
+  |---|---|
+  | center | 지도의 중심 좌표다. 위도/경도를 받아 지도 위치에 반영한다. |
+  | level | 지도 확대 수준이다. |
+  | children | 지도 context를 사용하는 위치 마커/게시글 핀 등 overlay다. |
+  | className | 지도 container의 추가 스타일이다. |
+
+  **내부 상태 상세**
+
+  SDK 준비와 지도 container mount 이후 지도 인스턴스를 생성하고 ref/context로 보관한다. center/level 변경은 기존 인스턴스에 반영한다. 자식 overlay는 context를 통해 같은 지도에 연결한다. 등록한 이벤트와 overlay는 해제 시 정리하고 참조를 비운다. 지도 생성 준비 상태와 SDK 참조는 지도 내부/adapter가 소유하며, 사용자 위치 조회·게시글 데이터·권한 상태는 소유하지 않는다.
+
+
+- 내부 상태 & 이벤트
+
+- 사용 예시
+```ts
+```
+
+- 스타일링
+
+- 에러 처리 / 엣지 케이스
+
+- Storybook
+
+### Header : 공통 헤더 컴포넌트
+- 역할
+  - 페이지 상단의 제목, left/right slot, 서비스 로고를 일관되게 배치한다.
+  - 뒤로가기 버튼과 보조 action은 slot으로 전달받아 렌더링한다.
+  - semantic <header>와 heading hierarchy를 보장한다.
+
+- props & Interface
+
+  ```ts
+  export interface HeaderProps {
+    title?: ReactNode;
+    logo?: ReactNode;
+    leftSlot?: ReactNode;
+    rightSlot?: ReactNode;
+    className?: string;
+  }
+  ```
+
+  **Props 설명**
+
+  | Prop / 타입 필드 | 설명 |
+  |---|---|
+  | title | 페이지 제목을 배치하는 슬롯이다. |
+  | logo | 서비스 로고를 배치하는 슬롯이다. |
+  | leftSlot | 뒤로가기 등 왼쪽 액션을 전달한다. |
+  | rightSlot | 보조 버튼 등 오른쪽 액션을 전달한다. |
+  | className | 헤더 외곽의 추가 스타일이다. |
+
+  **내부 상태 상세**
+
+  변경 가능한 내부 상태는 없다. 슬롯이 바뀌면 전달된 내용만 다시 렌더링한다. 뒤로가기/보조 액션의 이벤트와 진행 상태는 각 슬롯을 제공한 부모 또는 액션 컴포넌트가 관리한다.
+
+
+- 내부 상태 & 이벤트
+  - 내부 상태는 없다.
+  - leftSlot, rightSlot에 전달된 action을 그대로 렌더링한다.
+  - 뒤로가기 버튼의 UI와 실제 라우팅은 상위 컴포넌트가 결정한다.
+  - right slot action의 상태는 해당 action 컴포넌트가 관리한다.
+
+- 사용 예시
+
+```ts
+<Header
+  title="커뮤니티"
+  leftSlot={
+    <IconButton
+      icon={<ArrowLeftIcon aria-hidden="true" />}
+      label="뒤로가기"
+      onClick={() => router.back()}
+    />
+  }
+  rightSlot={<Button aria-label="게시글 작성">작성</Button>}
+/>
+```
+
+- 스타일링
+  - 높이와 좌우 padding을 token으로 고정한다.
+  - 항상 position: sticky로 동작한다.
+  - icon-only control에는 accessible label을 제공한다.
+
+- 에러 처리 / 엣지 케이스
+  - title, logo, leftSlot이 모두 없으면 빈 헤더를 렌더링하지 않고 개발 warning을 남긴다.
+
+- Storybook
+  - title만 있는 상태
+  - leftSlot에 back button을 전달한 상태
+  - logo
+  - right actions
+  - 긴 title
+
+### Select : 선택 컴포넌트
+- 역할
+  - 여러 옵션 중 하나의 값을 선택하는 UI를 제공한다.
+  - Base UI Select를 감싼 프로젝트 공통 wrapper로 사용한다.
+  - 택시, 자차, 지하철, 버스처럼 선택한 값을 폼 데이터로 관리해야 하는 경우에 사용한다.
+
+- props & Interface
+
+  ```ts
+  export interface SelectOption<T extends string = string> {
+    value: T;
+    label: ReactNode;
+    disabled?: boolean;
+  }
+
+  export interface SelectProps<T extends string = string> {
+    label: ReactNode;
+    options: SelectOption<T>[];
+    value: T | null;
+    onValueChange: (value: T | null) => void;
+    placeholder?: ReactNode;
+    disabled?: boolean;
+    className?: string;
+  }
+  ```
+
+  **Props 설명**
+
+  | Prop / 타입 필드 | 설명 |
+  |---|---|
+  | label | 선택 입력의 필수 이름이다. |
+  | options | 선택 후보 배열이다. 각 항목은 value/label/disabled를 갖는다. |
+  | value | 현재 선택값이다. null은 미선택이다. |
+  | onValueChange | 선택된 값 또는 null을 부모에 전달한다. |
+  | placeholder | 미선택 상태의 안내 콘텐츠다. |
+  | disabled | 선택 컴포넌트 전체의 사용 불가 상태다. |
+  | className | Select wrapper의 추가 스타일이다. |
+  | SelectOption.value | 폼에 저장할 고유 값이며 T extends string이다. |
+  | SelectOption.label | 옵션에 표시하는 콘텐츠다. |
+  | SelectOption.disabled | 해당 옵션만 선택할 수 없게 한다. |
+
+  **내부 상태 상세**
+
+  선택값은 value/onValueChange를 통한 부모 소유다. popup 열림·현재 키보드 탐색 항목·focus 복귀는 Base UI Select가 관리한다. 탐색과 값 확정을 구분하고 선택 확정 시 callback을 호출한다. 외부 value가 바뀌면 표시를 갱신한다. options에서 찾을 수 없는 값은 기존 명세의 placeholder/invalid 처리로 표시한다.
+
+
+- 내부 상태 & 이벤트
+  - base-ui의 Select를 BaseSelect로 alias해 이름 충돌을 방지한다.
+  - BaseSelect.Root, Label, Trigger, Value, Portal, Positioner, Popup, Item을 조합한다.
+  - 선택값은 value와 onValueChange로 관리한다.
+  - 키보드 탐색, focus management, escape close는 Base UI Select에 위임한다.
+  - disabled option은 선택할 수 없다.
+
+- 사용 예시
+
+```ts
+import { Select as BaseSelect } from '@base-ui/react/select';
+
+type Transport = 'taxi' | 'car' | 'subway' | 'bus';
+
+const transportOptions: SelectOption<Transport>[] = [
+  { value: 'taxi', label: '택시' },
+  { value: 'car', label: '자차' },
+  { value: 'subway', label: '지하철' },
+  { value: 'bus', label: '버스' },
+];
+
+function TransportSelect(
+  props: Omit<SelectProps<Transport>, 'label' | 'options'>,
+) {
+  return (
+    <Select
+      {...props}
+      label="이동수단"
+      options={transportOptions}
+      placeholder="이동수단 선택"
+    />
+  );
+}
+```
+
+- 스타일링
+  - 드롭다운이 열리고 닫힐때 애니메이션을 추가한다
+  - 선택된 항목과 아닌 항목의 구분이 명확해야한다
+
+- 에러 처리 / 엣지 케이스
+  - options가 비어 있으면 popup을 열지 않거나 empty state를 표시한다.
+  - label은 필수로 받아 accessible name을 보장한다.
+  - 중복된 option value를 허용하지 않는다.
+  - 현재 value가 options에 없으면 placeholder 또는 invalid 상태를 표시한다.
+
+- Storybook
+  - 기본 상태 (아무것도 선택하지 않은 상태)
+  - 펼쳐진 상태
+  - 항목이 선택된 상태
+  - disabled 상태
+  - 옵션 하나가 disabled인 상태
+
+
+### DatePicker :날짜 선택기 컴포넌트
+- 역할
+  - 사용자가 날짜 하나를 선택할 수 있는 입력 UI를 제공한다.
+
+- props & Interface
+
+  ```ts
+  export type DateValue = string; // YYYY-MM-DD, timezone 없는 calendar date
+
+  export interface DatePickerProps {
+    value?: DateValue | null;
+    defaultValue?: DateValue | null;
+    onValueChange?: (value: DateValue | null) => void;
+    min?: DateValue;
+    max?: DateValue;
+    disabled?: boolean;
+    placeholder?: string;
+    locale?: string;
+    className?: string;
+  }
+  ```
+
+  **Props 설명**
+
+  | Prop / 타입 필드 | 설명 |
+  |---|---|
+  | value | 부모가 제어하는 선택 날짜. YYYY-MM-DD 문자열 또는 null이다. |
+  | defaultValue | 비제어 사용 시 최초 선택 날짜다. |
+  | onValueChange | 날짜 선택 결과 또는 선택 해제 null을 전달한다. |
+  | min / max | 선택 가능 날짜 범위의 하한/상한이다. |
+  | disabled | 날짜 선택 사용 불가 상태다. |
+  | placeholder | 날짜가 없을 때의 안내다. |
+  | locale | 달력의 언어/날짜 표시 형식에 사용한다. |
+  | className | 날짜 선택기 외곽의 추가 스타일이다. |
+
+  **내부 상태 상세**
+
+  선택값은 제어형이면 value, 비제어형이면 defaultValue로 초기화한 내부 값이 기준이다. 팝업 open, 표시 중인 년/월, 키보드로 탐색 중인 날짜, 년/월 선택 화면 여부는 로컬 UI 상태다. 처음 펼칠 때 현재 년/월을 보여 주는 기존 정책을 유지한다. 년/월 이동은 탐색 상태만 변경하고 날짜를 선택했을 때 값을 확정해 callback 후 popup을 닫는다.
+
+
+- 내부 상태 & 이벤트
+  - 처음 펼쳐졌을때는 현재의 년/월 화면이 나오도록 한다.
+  - 하나의 날짜만 고를 수 있도록 한다.
+  - 날짜 선택 시 onValueChange를 호출하고 popup을 닫는다.
+
+- 사용 예시
+```ts
+<DatePicker
+  value={startDate}
+  onValueChange={setStartDate}
+  min="2026-01-01"
+  placeholder="날짜를 선택해 주세요"
+/>
+```
+
+- 스타일링
+  - 오늘 날짜 / 선택 날짜 / 미선택 날짜를 구분할수있게 표현한다.
+  - DatePicker가 열리고 닫힐때 애니메이션을 추가한다.
+
+- 에러 처리 / 엣지 케이스
+  - 하나의 날짜만 고를 수 있게 한다.
+  - 년/월 부분을 선택하면 휠 형태의 날짜 picker가 팝업된다.
+
+- Storybook
+  - 기본 상태
+  - 날짜를 고른 상태
+  - 년/월 변경 ui
+  - disabled 상태
+  - 잘못된 value
+
+### TimePicker: 시간 선택기 컴포넌트
+- 역할
+  - 사용자가 하루 중 시간을 선택할 수 있는 입력 UI를 제공한다.
+
+- props & Interface
+
+  ```ts
+  export type TimeValue = string; // HH:mm, 24-hour local time
+
+  export interface TimePickerProps {
+    value?: TimeValue | null;
+    defaultValue?: TimeValue | null;
+    onValueChange?: (value: TimeValue | null) => void;
+    min?: TimeValue;
+    max?: TimeValue;
+    step?: number; // minutes, default 30
+    disabled?: boolean;
+    placeholder?: string;
+    className?: string;
+  }
+  ```
+
+  **Props 설명**
+
+  | Prop / 타입 필드 | 설명 |
+  |---|---|
+  | value | 부모가 제어하는 HH:mm 형식의 선택 시간이다. |
+  | defaultValue | 비제어 사용 시 최초 시간이다. |
+  | onValueChange | 확정된 시간 또는 null을 부모에 전달한다. |
+  | min / max | 선택 가능한 시간의 하한/상한이다. |
+  | step | 옵션 간 분 간격이다. 기존 명세의 기본값은 30분이다. |
+  | disabled | 시간 선택 사용 불가 상태다. |
+  | placeholder | 시간이 없을 때 안내다. |
+  | className | 시간 선택기 외곽의 추가 스타일이다. |
+
+  **내부 상태 상세**
+
+  제어형 선택값은 부모, 비제어형 선택값은 defaultValue로 초기화한 내부 상태가 소유한다. popup open, 직접 입력 중인 문자열/parsing 결과, 탐색 중인 옵션은 내부 UI 상태다. 옵션은 step과 범위에서 계산하며 탐색 highlight와 확정값을 구분한다. 옵션 선택 시 HH:mm으로 포매팅해 onValueChange를 호출한다.
+
+
+- 내부 상태 & 이벤트
+  - value/defaultValue와 onValueChange를 지원한다.
+  - 입력값 parsing, popup open, option highlight를 내부에서 관리한다.
+  - step에 맞는 option을 생성하고 선택 시 HH:mm으로 포매팅한다.
+
+- 사용 예시
+
+```ts
+<TimePicker
+  value={startTime}
+  onValueChange={setStartTime}
+  step={30}
+  min="09:00"
+  max="18:00"
+  placeholder="시간을 선택해 주세요"
+/>
+```
+
+- 스타일링
+  - 입력 형식은 24시간 기준으로 통일한다.
+  - 선택된 시간, disabled 시간, 현재 focus option을 구분한다.
+
+- 에러 처리 / 엣지 케이스
+
+- Storybook
+  - 빈 상태
+  - 기본 시간
+  - 30분/15분 step
+  - disabled
+  - invalid 입력
+
+### Tooltip : 툴팁 컴포넌트
+- 역할
+  - 아이콘 버튼이나 축약된 UI의 보조 설명을 제공한다.
+  - Base UI Tooltip.Provider, Tooltip.Root, Tooltip.Trigger, Tooltip.Popup을 조합한다.
+
+- props & Interface
+  ```ts
+  export type TooltipSide = 'top' | 'right' | 'bottom' | 'left';
+
+  export interface TooltipProps {
+    content: ReactNode;
+    children: ReactNode;
+    side?: TooltipSide;
+    sideOffset?: number;
+    delay?: number;
+    disabled?: boolean;
+    className?: string;
+  }
+  ```
+
+  **Props 설명**
+
+  | Prop / 타입 필드 | 설명 |
+  |---|---|
+  | content | trigger를 보충하는 설명이다. |
+  | children | tooltip을 연결할 trigger 요소다. |
+  | side | top/right/bottom/left 중 표시 방향이다. |
+  | sideOffset | trigger와 popup 사이의 간격이다. |
+  | delay | tooltip 표시 시점에 사용하는 지연 값이다. |
+  | disabled | tooltip 표시 사용 불가 상태다. |
+  | className | tooltip popup의 추가 스타일이다. |
+
+  **내부 상태 상세**
+
+  앱/feature root의 Tooltip.Provider를 공유한다. hover/focus에 따른 열림·닫힘과 지연 처리는 Base UI Tooltip이 관리한다. content와 표시 방향은 props에서 읽고 복제하지 않는다. trigger가 사라지면 연결된 popup과 진행 중인 표시 처리를 정리한다.
+
+
+- 내부 상태 & 이벤트
+앱 또는 feature root에서 Tooltip.Provider를 한 번 제공한다.
+pointer hover와 keyboard focus에서 tooltip을 표시한다.
+
+- 사용 예시
+```ts
+<Tooltip
+  content="현재 위치로 이동합니다"
+  delay={300}
+>
+  <button type="button" aria-label="현재 위치">
+    <LocationIcon aria-hidden="true" />
+  </button>
+</Tooltip>
+```
+
+- 스타일링
+  - popup은 trigger를 가리지 않도록 side offset을 둔다.
+
+- 에러 처리 / 엣지 케이스
+  - content가 비어 있으면 tooltip을 렌더링하지 않는다.
+  - 모바일 환경에서는 trigerr 버튼을 누르면 delay 시간동안 툴팁이 노출되고, 해당 시간이 끝나면 자동으로 닫힌다.
+  - 툴팁이 팝업/닫힐때 서서히 나타나고 사라지는 애니메션을 추가한다.
+ 
+- Storybook
+  - icon trigger
+  - 각 side
+  - delay 변경
+
+
+## 상태 관리 전략
+### Global State (Zustand Stores)
+- bottomSheetStore: 바텀시트의 열림·닫힘 상태와 현재 snap point
+  - open: 바텀시트 표시 여부
+  - snapPoint: 현재 바텀시트 높이 또는 확장 단계
+  - openBottomSheet, closeBottomSheet, setSnapPoint, reset 액션 제공
+
+```ts
+interface BottomSheetState {
+  open: boolean;
+  snapPoint: number | string;
+  openBottomSheet: (snapPoint?: number | string) => void;
+  closeBottomSheet: () => void;
+  setSnapPoint: (snapPoint: number | string) => void;
+  reset: () => void;
+}
+```
+
+- postDetailStore: 게시글 상세 모달의 표시 여부와 대상 게시글 식별자
+  - open: 상세 모달 표시 여부
+  - postRef: 현재 선택된 게시글의 type과 id, 대상이 없으면 null
+  - openPostDetail(postRef), closePostDetail, reset 액션 제공
+  - openPostDetail 호출 시 모달을 열고 게시글 식별자를 저장한다.
+  - closePostDetail 호출 시 모달을 닫고 postRef를 null로 초기화한다.
+  - 상세 제목·본문·작성자 등 서버 데이터는 postRef를 query key로 사용하는 React Query에서 조회한다.
+
+```ts
+interface PostReference {
+  type: 'COMPANION' | 'COMMUNITY';
+  id: number;
+}
+
+interface PostDetailState {
+  open: boolean;
+  postRef: PostReference | null;
+  openPostDetail: (postRef: PostReference) => void;
+  closePostDetail: () => void;
+  reset: () => void;
+}
+```
+
+- locationStore: 사용자의 위치 좌표와 위치 권한 상태
+  - coordinate: 마지막으로 확인된 위치 좌표, 없으면 null
+  - permissionStatus: prompt | requesting | granted | denied | unavailable
+  - isLoading: 위치 조회 진행 여부
+  - errorMessage: 위치 조회 실패 시 안내 메시지
+  - setCoordinate, setPermissionStatus, setLoading, setError, reset 액션 제공
+  - 브라우저 권한 요청과 geolocation.watchPosition 구독은 위치 hook 또는 서비스 계층에서 수행하고, 결과만 스토어에 반영한다.
+  - 권한 요청을 무한히 반복하지 않도록 denied와 unavailable 상태를 구분한다.
+
+```ts
+interface LocationState {
+  coordinate: MapCoordinate | null;
+  permissionStatus: LocationPermissionStatus;
+  isLoading: boolean;
+  errorMessage: string | null;
+  setCoordinate: (coordinate: MapCoordinate | null) => void;
+  setPermissionStatus: (status: LocationPermissionStatus) => void;
+  setLoading: (isLoading: boolean) => void;
+  setError: (errorMessage: string | null) => void;
+  reset: () => void;
+}
+```
+
+
+- postDraftStore: 작성 중인 게시글의 임시 입력 상태
+  - type: COMPANION 또는 COMMUNITY
+  - title, content: 제목과 본문
+  - origin, destination, departureAt, capacity, transport: 동행 게시글 전용 입력값
+  - setField, setType, resetDraft, saveDraft 액션 제공
+  - 작성 화면 진입 시 기존 임시 작성 상태를 불러올 수 있고, 게시글 작성 완료·취소·로그아웃 시 resetDraft로 초기화한다.
+  - 서버에 게시글 작성 요청이 성공한 뒤에만 작성 완료로 간주하며, 요청 실패 시에는 사용자가 재시도할 수 있도록 draft를 유지한다.
+  - 동행모집 게시글 작성 중, type을 COMMUNITY로 변경하면 동행 게시글 전용 입력값은 초기화된다.
+  - 해당 데이터는 Zutstand persist로 세션스토리지에 저장되며, 새로고침해도 데이터가 사라지지 않는다.
+
+### Local State 
+단일 컴포넌트 내 UI 상태 (e.g., 토스트 팝업, 모달 열림/닫힘 , 입력 필드 값 상태)
+
+### Server Cache State (React Query)
+API 응답 데이터 캐싱 (e.g., 핀 데이터, 게시글 목록, 게시글 상세 정보 등)
+
+## API 연동
+### 호출할 백엔드 API 목록
+- GET //nearby-posts?lat={}&lng={}&sw_lat={}&sw_lng={}&ne_lat={}&ne_lng={}&cursor={cursor} : 근처 게시글 조회
+  - 홈화면 접근 시 호출, 캐시된 데이터가 fresh하다면 캐시데이터 노출
+  - 게시글 리스트 페이지 접근 시에는 캐시된 데이터 확인 후 해당 데이터가 stale하면 요청
+
+- GET /map-pins?sw_lat={}&sw_lng={}&ne_lat={}&ne_lng={} : 지도 핀 조회
+  - 홈화면 접근 시 호출, 캐시된 데이터가 fresh하다면 캐시데이터 노출
+  - 유저가 지도 드래그를 종료하면 호출
+
+- GET/companion-posts/{companion_id} : 동행모집 게시글 상세 조회
+- GET /community-posts/{companion_id} : 커뮤니티 게시글 상세 조회
+  - 해당 게시글의 핀을 클릭했을때 호출
+  - 게시글 상세 페이지 접근 시 호출
+  - 캐시된 데이터가 fresh하다면 캐시데이터 노출
+  - 데이터를 불러오는 중에 아래와 같은 행동을 하면 이전 요청 취소
+    - 다른 핀을 클릭
+    - 모달을 닫기
+
+- GET /community-posts/{post_id}/comments?cursor={cursor} : 댓글 목록 조회
+  - 커뮤니티 게시글의 핀을 클릭했을때 호출
+  - 커뮤니티 게시글의 상세 페이지 접근 시 호출
+  - 캐시된 데이터가 fresh하다면 캐시데이터 노출
+
+- POST /community-posts/{post_id}/comments : 댓글 등록 
+  - 커뮤니티 게시글에서 댓글 등록 버튼 클릭 시 호출
+
+- POST /companion-posts : 동행모집 게시글 등록
+  - 동행 모집 게시글 작성 페이지에서 등록 버튼 클릭 시 호출
+
+- POST /community-posts : 커뮤니티 게시글 등록
+  - 커뮤니티 게시글 작성 페이지에서 등록 버튼 클릭 시 호출 
+
+### API 호출 처리
+- fetch API 사용
+- API 요청/응답 상태에 따른 로딩 인디케이터(Spinner, Skeleton UI) 표시.
+  - 버튼 로딩의 경우는 Spinner 표시
+  - 게시글 목록이나 게시글 상세같은 경우는 스켈레톤 표시
+  - 지도 위에 올라가는 핀이나 사용자 위치는 이전 값을 표시하거나 아예 표시하지 않는다.
+  - 모든 로딩 상태는 로딩 시간이 1초 이상일때 표시한다. 
+- API 오류 발생 시 사용자에게 친화적인 메시지 표시 및 로깅.
+  - POST 요청의 경우 기본적으로는 토스트를 통해 알린다.
+  - GET 요청의 경우는 해당 섹션에 오류 안내와 재시도 버튼을 제공한다. 
+- React Query를 활용하여 중복 호출 방지, 캐시 관리, 자동 재요청 등 처리.
+  
+
+## 폼 처리 및 유효성 검증
+- React Hook Form 사용하여 폼 상태 관리 및 유효성 검증 로직 구현.
+    - 각 페이지에서 폼을 정의할 때는 `useForm()` 훅을 최상단에서 사용.
+    - 복잡한 폼 등은 **별도 컴포넌트**로 분리하여 `useFormContext()` 또는 `Controller`를 활용.
+- 유효성 검증 로직
+    - **클라이언트 측**:
+        - React Hook Form의 `register`에 `required`, `pattern` 등 기본 옵션 사용.
+        - [Zod](https://github.com/colinhacks/zod)를 연동해 `resolver` 형태로 적용.
+        - 제출 시(`handleSubmit`) 폼 전역의 모든 필드에 대한 **동시 검증**이 이뤄짐.
+    - **서버 측**(백엔드)에서도 별도 검증 로직 존재:
+        - 서버로 전송한 데이터가 유효하지 않을 경우(예: 허용되지 않은 포맷, 중복된 쿠폰 등), API 에러(4xx)로 응답.
+        - **프론트엔드 처리**: 이 에러를 받아서 폼 필드로 노출 (예: “본문을 500자 미만으로 작성해주세요”).
+    - 최초 유효성 검사 시점은 버튼 클릭시, 재검사는 onChange 시점에 진행
+    - 오류 발생 시 인풋 필드에 명확한 오류 메시지 표시
+
+# **이외 고려사항들 (Other Considerations) (Optional)**
+
+
+### 테스트 전략
+  - Unit Test: Vitest
+    - 순수 함수, 유틸리티, Zustand store 단위 테스트
+
+  - Integration Test: Vitest + React Testing Library + MSW
+    - 여러 컴포넌트의 상호작용
+    - 사용자 입력 및 상태 변경
+    - API 요청·성공·실패 시나리오
+
+  - E2E Test: Playwright
+    - 실제 브라우저 환경의 주요 사용자 흐름
+    - 게시글 조회, 핀 선택, 상세 모달, 게시글 작성 등
+
+### 로깅 및 분석
+  - GA를 사용해 사용자 인터렉션 분석
+  - Sentry를 통해 에러분석
+
+### UI일관성 유지 방안
+- 디자인시스템에 있는 컴포넌트를 최대한 재사용
+- 기반이 되는 기본 공통 컴포넌트 구축에 신경쓰기
+
+# **함께 논의하고 싶은 내용 (Open Questions) (Optional)**
+
+
+# **용어 정의 (Glossary) (Optional)**
