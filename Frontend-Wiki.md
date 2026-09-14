@@ -53,14 +53,179 @@ singleAttributePerLine | false | JSX/HTML 태그의 속성을 한 줄에 하나�
 
 
 **Oxlint**
-| 항목 | 설정 내용 |
-|-----|--------|
-| 기본 설정 |  |
-| TypeScript 설정 |  |
-| 글로벌 환경 |  |
-| 무시 폴더 |  |
-| 플러그인 |  |
-| 커스텀 룰 |  |
+- 기본 설정
+
+옵션 | 값 | 설명
+-- | -- | --
+$schema | ./node_modules/oxlint/configuration_schema.json | Oxlint 설정 파일의 스키마를 지정합니다.
+categories.correctness | error | 코드의 정확성과 관련된 기본 규칙 위반을 오류로 처리합니다.
+
+- 플러그인
+
+옵션 | 값 | 설명
+-- | -- | --
+plugins | eslint | ESLint 기본 코드 품질 규칙을 사용합니다.
+plugins | typescript | TypeScript 타입 안정성 규칙을 사용합니다.
+plugins | oxc | Oxc 자체 최적화 및 코드 품질 규칙을 사용합니다.
+plugins | react | React 및 JSX 관련 규칙을 사용합니다.
+plugins | vitest | Vitest 테스트 코드 관련 규칙을 사용합니다.
+plugins | import | import 구조 및 모듈 의존성 규칙을 사용합니다.
+plugins | promise | Promise 사용 방식을 검사합니다.
+plugins | nextjs | Next.js 파일 및 코딩 규칙을 사용합니다.
+
+- esLint 규칙
+
+규칙 | 값 | 설명
+-- | -- | --
+eslint/eqeqeq | error | == 대신 === 사용을 강제합니다. 단, null 비교는 허용합니다.
+eslint/no-var | error | var 사용을 금지합니다.
+eslint/prefer-const | error | 재할당하지 않는 변수는 const 사용을 강제합니다.
+eslint/curly | error | if, for 등의 제어문에 중괄호 사용을 강제합니다.
+eslint/no-console | warn | console 사용 시 경고합니다.
+eslint/no-alert | error | alert, confirm, prompt 사용을 금지합니다.
+eslint/no-duplicate-imports | error | 동일 모듈의 중복 import를 금지합니다.
+eslint/object-shorthand | error | 객체 속성 축약 표기법을 사용하도록 합니다.
+eslint/prefer-template | warn | 문자열 연결 대신 템플릿 리터럴 사용을 권장합니다.
+eslint/no-param-reassign | error | 함수 매개변수 재할당을 금지합니다.
+eslint/no-bitwise | error | 비트 연산자 사용을 금지합니다.
+eslint/no-unused-expressions | error | 실행 효과가 없는 표현식을 금지합니다. 단축 평가 호출은 허용합니다.
+eslint/guard-for-in | error | for...in 사용 시 상속 속성 검사를 강제합니다.
+eslint/array-callback-return | error | map, filter 등의 콜백에서 반환값을 명시하도록 합니다.
+eslint/no-negated-condition | error | 부정 조건을 사용한 if...else 분기를 금지합니다.
+eslint/no-nested-ternary | error | 중첩 삼항 연산자를 금지합니다.
+eslint/no-template-curly-in-string | error | 일반 문자열 내부의 잘못된 ${} 표현식을 감지합니다.
+eslint/radix | error | parseInt 사용 시 진법을 명시하도록 합니다.
+eslint/no-case-declarations | error | switch case 내부의 선언문 사용을 제한합니다.
+eslint/no-empty | error | 빈 블록문을 금지합니다.
+eslint/no-fallthrough | error | switch에서 break 누락을 검사합니다.
+eslint/no-prototype-builtins | error | hasOwnProperty 직접 호출을 금지합니다.
+eslint/no-regex-spaces | error | 정규식 내부의 연속 공백 사용을 검사합니다.
+eslint/prefer-rest-params | error | arguments 대신 rest parameter 사용을 강제합니다.
+eslint/prefer-spread | error | apply 대신 spread 문법 사용을 강제합니다.
+eslint/prefer-arrow-callback | error | 콜백 함수에 화살표 함수 사용을 권장합니다.
+eslint/no-array-constructor | error | new Array() 사용을 금지하고 배열 리터럴 사용을 권장합니다.
+eslint/no-restricted-imports | error | 금지된 import 경로 사용을 검사합니다.
+eslint/no-unused-vars | warn | 사용하지 않는 변수와 import를 경고합니다. _ 접두사가 붙은 변수는 허용합니다.
+
+- promise 규칙
+
+규칙 | 값 | 설명
+-- | -- | --
+promise/no-new-statics | error | Promise 정적 메서드에 new 사용을 금지합니다.
+promise/valid-params | warn | Promise 메서드에 전달하는 인자 개수를 검사합니다.
+
+- TypeScript 규칙
+
+규칙 | 값 | 설명
+-- | -- | --
+typescript/consistent-type-imports | error | 타입 전용 import에 import type 사용을 강제합니다.
+typescript/no-non-null-assertion | warn | non-null assertion 연산자 ! 사용을 경고합니다.
+typescript/no-explicit-any | warn | 명시적인 any 사용을 경고합니다.
+typescript/no-empty-object-type | error | 의미 없는 빈 객체 타입 사용을 금지합니다. 단일 interface 상속은 허용합니다.
+typescript/prefer-as-const | error | 리터럴 타입 고정 시 as const 사용을 권장합니다.
+typescript/prefer-for-of | warn | 인덱스를 사용하지 않는 반복문은 for...of 사용을 권장합니다.
+typescript/no-floating-promises | error | 처리되지 않은 Promise를 금지합니다. void로 명시한 경우는 허용합니다.
+typescript/no-misused-promises | off | Promise를 잘못 사용하는 상황에 대한 검사를 비활성화합니다.
+typescript/no-unnecessary-type-assertion | warn | 불필요한 타입 단언을 경고합니다.
+typescript/restrict-template-expressions | error | 템플릿 리터럴에 허용되지 않은 타입을 삽입하지 못하게 합니다. 숫자와 불리언은 허용합니다.
+typescript/switch-exhaustiveness-check | warn | Union 또는 enum의 모든 케이스를 처리하도록 권장합니다.
+typescript/ban-ts-comment | error | @ts-ignore, @ts-nocheck 등의 주석을 금지합니다.
+typescript/no-dynamic-delete | error | 동적 키를 이용한 delete 사용을 금지합니다.
+typescript/no-unsafe-member-access | error | 타입이 안전하지 않은 객체 멤버 접근을 금지합니다.
+typescript/prefer-optional-chain | error | a && a.b 대신 a?.b 사용을 권장합니다.
+typescript/await-thenable | error | Promise가 아닌 값에 await 사용하는 것을 금지합니다.
+typescript/no-misused-spread | error | 전개할 수 없는 값에 spread 문법을 사용하는 것을 금지합니다.
+typescript/no-unsafe-enum-comparison | error | enum을 원시값과 직접 비교하는 것을 금지합니다.
+typescript/no-unsafe-unary-minus | error | 숫자 또는 BigInt가 아닌 값에 단항 마이너스를 적용하지 못하게 합니다.
+typescript/no-duplicate-type-constituents | error | Union 타입 내부의 중복 구성요소를 금지합니다.
+typescript/no-redundant-type-constituents | error | 의미가 중복되거나 불필요한 타입 구성요소를 금지합니다.
+typescript/prefer-promise-reject-errors | error | Promise reject 시 Error 객체 사용을 강제합니다.
+typescript/no-array-delete | error | 배열 요소 삭제에 delete 사용을 금지합니다.
+typescript/no-base-to-string | error | 객체가 [object Object]로 문자열 변환되는 상황을 검사합니다.
+typescript/no-for-in-array | error | 배열에 for...in 사용하는 것을 금지합니다.
+typescript/no-implied-eval | error | 문자열 기반의 암시적 eval 실행을 금지합니다.
+typescript/only-throw-error | error | throw 대상은 Error 객체만 허용합니다.
+typescript/restrict-plus-operands | error | + 연산 시 서로 다른 타입의 결합을 제한합니다.
+typescript/require-await | error | await가 없는 async 함수를 금지합니다.
+typescript/return-await | error | 비동기 함수의 return await 사용을 검사합니다.
+typescript/dot-notation | error | 가능한 경우 obj['key'] 대신 obj.key를 사용하도록 합니다.
+typescript/non-nullable-type-assertion-style | error | 단순 null 제거에는 as 대신 non-null assertion 사용을 권장합니다.
+typescript/prefer-find | error | filter()[0] 대신 find() 사용을 권장합니다.
+typescript/prefer-includes | error | indexOf() !== -1 대신 includes() 사용을 권장합니다.
+typescript/prefer-nullish-coalescing | error | `
+typescript/prefer-regexp-exec | error | String.match 대신 RegExp.exec 사용을 권장합니다.
+typescript/prefer-string-starts-ends-with | error | 문자열 검색 대신 startsWith, endsWith 사용을 권장합니다.
+typescript/array-type | error | 배열 타입을 T[] 형식으로 통일합니다.
+typescript/ban-tslint-comment | error | 기존 TSLint 비활성화 주석을 금지합니다.
+typescript/class-literal-property-style | error | 클래스 내부 리터럴 프로퍼티 작성 방식을 통일합니다.
+typescript/consistent-generic-constructors | error | 제네릭 생성자 표기 위치를 통일합니다.
+typescript/consistent-indexed-object-style | error | 인덱스 시그니처 대신 Record 사용을 권장합니다.
+typescript/consistent-type-assertions | error | 타입 단언에 as 문법을 사용하도록 합니다.
+typescript/consistent-type-definitions | error | 타입 선언을 type으로 통일합니다.
+typescript/no-inferrable-types | error | 타입 추론이 가능한 불필요한 타입 선언을 금지합니다.
+typescript/prefer-function-type | error | 함수 타입은 interface 대신 type alias 사용을 권장합니다.
+typescript/no-confusing-non-null-assertion | error | 혼동을 일으킬 수 있는 non-null assertion 표현을 금지합니다.
+typescript/no-require-imports | error | CommonJS의 require 대신 ES Module import를 사용하도록 합니다.
+typescript/no-unnecessary-type-constraint | error | 불필요한 제네릭 타입 제약을 금지합니다.
+typescript/no-namespace | error | namespace 대신 ES Module 사용을 권장합니다.
+typescript/no-unsafe-function-type | error | 광범위한 Function 타입 사용을 금지합니다.
+typescript/unbound-method | error | 객체 메서드를 바인딩 없이 전달하는 것을 검사합니다. 정적 메서드는 허용합니다.
+typescript/no-useless-default-assignment | off | 불필요한 기본값 할당 검사를 비활성화합니다.
+typescript/adjacent-overload-signatures | error | 관련된 함수 오버로드 시그니처를 인접하게 선언하도록 합니다.
+
+- React 규칙
+
+규칙 | 값 | 설명
+-- | -- | --
+react/jsx-key | error | 배열 렌더링 시 JSX 요소에 key를 지정하도록 합니다.
+react/jsx-no-duplicate-props | error | JSX에서 중복 prop 사용을 금지합니다.
+react/jsx-boolean-value | error | Boolean prop 표기 방식을 통일합니다.
+react/jsx-curly-brace-presence | error | JSX에서 불필요한 중괄호 사용을 제거하도록 합니다.
+react/jsx-fragments | error | Fragment에 <>...</> 문법을 사용하도록 합니다.
+react/jsx-pascal-case | error | React 컴포넌트 이름에 PascalCase 사용을 강제합니다.
+react/self-closing-comp | error | 자식이 없는 컴포넌트는 self-closing 태그를 사용하도록 합니다.
+react/exhaustive-deps | warn | Hook dependency 배열 누락을 경고합니다.
+react/rules-of-hooks | error | React Hook 호출 규칙을 강제합니다.
+
+- import 규칙
+
+규칙 | 값 | 설명
+-- | -- | --
+import/no-cycle | warn | 모듈 간 순환 참조를 경고합니다.
+import/no-default-export | warn | default export 대신 named export 사용을 권장합니다.
+import/no-duplicates | error | 동일 모듈의 중복 import를 금지합니다.
+import/no-self-import | error | 모듈이 자기 자신을 import하는 것을 금지합니다.
+import/no-relative-parent-imports | warn | ../를 통한 상위 디렉터리 import 사용을 경고합니다.
+import/first | error | import 문을 파일 최상단에 배치하도록 합니다.
+import/newline-after-import | error | import 블록 다음에 빈 줄을 강제합니다.
+import/namespace | off | namespace 검사를 비활성화하고 TypeScript에 위임합니다.
+
+- 무시 폴더 
+
+옵션 | 값 | 설명
+-- | -- | --
+ignorePatterns | pnpm-lock.yaml | pnpm lock 파일을 검사에서 제외합니다.
+ignorePatterns | package-lock.json | npm lock 파일을 검사에서 제외합니다.
+ignorePatterns | yarn.lock | Yarn lock 파일을 검사에서 제외합니다.
+ignorePatterns | public/mockServiceWorker.js | Mock Service Worker 자동 생성 파일을 제외합니다.
+ignorePatterns | src/styles/tokens/** | 스타일 토큰 폴더를 제외합니다.
+ignorePatterns | .agents/**, .claude/** | 에이전트 및 Claude 설정 폴더를 제외합니다.
+ignorePatterns | shared/skills/**, shared/rules/** | 공용 스킬 및 규칙 파일을 제외합니다.
+ignorePatterns | AGENTS.md, CLAUDE.md | 에이전트 관련 문서를 제외합니다.
+ignorePatterns | docs/** | 문서 폴더를 제외합니다.
+ignorePatterns | .github/** | GitHub 설정 파일을 제외합니다.
+
+- React 및 Next.js 예외 설정
+
+대상 | 규칙 | 값 | 설명
+-- | -- | -- | --
+scripts/sync-rules.mjs | typescript/no-unsafe-member-access | off | 규칙 동기화 스크립트에서는 타입이 불안전한 멤버 접근을 허용합니다.
+scripts/sync-rules.mjs | eslint/no-console | off | 규칙 동기화 스크립트에서는 console 사용을 허용합니다.
+app/**, src/app/** | import/no-default-export | off | Next.js의 page, layout, route 파일은 default export를 허용합니다.
+**/*.stories.{ts,tsx} | import/no-default-export | off | Storybook story 파일은 default export를 허용합니다.
+.storybook/** | import/no-default-export | off | Storybook 설정 파일은 default export를 허용합니다.
+*.config.{ts,js,mjs} | import/no-default-export | off | 프로젝트 설정 파일은 default export를 허용합니다.
+
 
 ### 깃 브랜치 전략
 **기본 브랜치**
