@@ -77,21 +77,22 @@ singleAttributePerLine | false | JSX/HTML 태그의 속성을 한 줄에 하나�
 | 리팩토링 | refactor/#이슈번호 |
 
 ### 커밋 메세지
-| 커밋 유형 | 설명 |
-| --- | --- |
-| feat |  |
-| fix |  |
-| docs |  |
-| style |  |
-| refactor |  |
-| test |  |
-| chore |  |
-| design |  |
-| comment |  |
-| rename |  |
-| remove |  |
-| BREAKING CHANGE |  |
-| HOTFIX |  |
+커밋 유형 | 설명
+-- | --
+feat | 새로운 기능이나 컴포넌트를 추가한 경우
+fix | 버그나 잘못된 동작을 수정한 경우
+docs | README, API 문서 등 문서를 추가·수정한 경우
+style | 코드 포맷, 들여쓰기, 세미콜론 등 동작에 영향을 주지 않는 변경
+refactor | 기능 변경 없이 코드 구조나 가독성을 개선한 경우
+test | 테스트 코드를 추가·수정한 경우
+chore | 패키지, 빌드 설정, 환경 설정 등 기타 작업
+design | UI/UX, 레이아웃, 색상, 스타일을 변경한 경우
+comment | 코드 주석을 추가·수정·삭제한 경우
+rename | 파일, 폴더, 변수, 함수 등의 이름을 변경한 경우
+remove | 사용하지 않는 코드, 파일, 기능을 제거한 경우
+BREAKING CHANGE | 기존 사용 방식이나 API를 깨뜨리는 호환성 없는 변경
+HOTFIX | 운영 중인 서비스의 긴급한 문제를 즉시 수정한 경우
+
 
 ### PR 컨벤션
 예시: Feature - 메인 페이지 UI 구현
