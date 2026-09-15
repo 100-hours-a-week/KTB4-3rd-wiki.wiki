@@ -22,11 +22,78 @@
 ## 폴더 구조 
 
 - FSD
-
-
 [FSD 도입 이유와 과정 블로그](https://velog.io/@yereong/%ED%8F%B4%EB%8D%94%EA%B5%AC%EC%A1%B0-%EC%84%A4%EA%B3%84%ED%95%98%EA%B8%B0-FSD)
 
+```
 
+src/
+├── _app/
+│   ├── providers/
+│   ├── config/
+│   └── styles/
+│
+├── _pages/
+│   ├── home/
+│   ├── auth/
+│   │   ├── login/
+│   │   └── sign-up/
+│   ├── post/
+│   │   ├── list/
+│   │   ├── detail/
+│   │   └── write/
+│   ├── chat/
+│   │   ├── list/
+│   │   └── room/
+│   └── taxi-matching/
+││
+├── features/
+│   ├── auth/
+│   │   ├── login/
+│   │   └── sign-up/
+│   ├── post-create/
+│   ├── post-comment/
+│   ├── location-detect/
+│   └── taxi-match/
+│
+├── entities/
+│   ├── user/
+│   ├── post/
+│   ├── chat-room/
+│   ├── taxi-match/
+│   └── location/
+│
+└── shared/
+    ├── analytics/
+    ├── api/
+    ├── lib/
+    ├── model/
+    ├── types/
+    └── ui/
+```
+### Slice groups
+
+Slice group을 허용해 파일 개수가 늘어나도 파일 탐색을 보다 쉽게 하도록 한다.
+
+### widgets 레이어는 사용하지 않는다.
+mvp 개발 기간에서는 widgets 레이어가 필요하지 않다고 판단해 사용하지 않고, 추후 필요한 상황이 올때 추가 할 예정이다.
+
+### 새 코드 배치 기준
+새로운 컴포넌트나 로직을 추가할 때 다음 순서로 판단한다.
+
+```
+특정 페이지에서만 사용하는가?
+-> pages
+
+특정 도메인의 데이터를 표현하는가?
+-> entities
+
+사용자의 행동이나 기능을 수행하는가?
+-> features
+
+비즈니스 로직과 관계없는 범용 코드인가?
+-> shared
+
+```
 
 <br />
 
