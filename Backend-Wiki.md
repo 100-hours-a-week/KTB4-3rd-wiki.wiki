@@ -16,6 +16,47 @@
 
 <br />
 
+## 설계 문서
+
+### 1단계: ERD 설계
+
+| 문서 | 설명 |
+| --- | --- |
+| [ERD Cloud](https://www.erdcloud.com/d/bFLCWE9QxAGPRXRBx) | ERD 설계 |
+| [테이블 정의서](https://github.com/orgs/100-hours-a-week/projects/378?pane=issue&itemId=239858595&issue=100-hours-a-week%7CKTB4-3rd-wiki%7C46) | 테이블별 정의와 제약사항 |
+
+<br /> 
+
+### 2단계: API 명세
+
+| 문서 | 설명 |
+| --- | --- |
+| [API 명세](https://docs.google.com/spreadsheets/d/1WLFU62fWcBZwKfZSKxbjSNSo9kyhKXRecp1C25Pqkh4/edit?gid=224571766#gid=224571766) | 도메인별 API 명세 기술 |
+
+<br /> 
+
+### 3단계: 기술 검토 및 스택 선정 
+
+| 문서 | 설명 |
+| --- | --- |
+| [기술 검토 및 스택 선정 문서](https://github.com/100-hours-a-week/KTB4-3rd-wiki/wiki/%5BBE-%EC%84%A4%EA%B3%84-3%EB%8B%A8%EA%B3%84%5D-%EA%B8%B0%EC%88%A0-%EA%B2%80%ED%86%A0-%EB%B0%8F-%EC%8A%A4%ED%83%9D-%EC%84%A0%EC%A0%95) | 기술 검토 및 스택 선정 근거 기술 |
+
+<br /> 
+
+### 4단계: 도메인별 테크 스펙
+
+| 도메인 | 주요 범위 | 문서 |
+| --- | --- | --- |
+| 사용자·인증 | 회원가입, 로그인, 세션, 계좌, 동승 선호도, 차량 | [사용자 도메인 문서](https://github.com/100-hours-a-week/KTB4-3rd-wiki/wiki/%5BBE-%ED%85%8C%ED%81%AC%EC%8A%A4%ED%8E%99%5D-%EC%9C%A0%EC%A0%80-&-%EC%9D%B8%EC%A6%9D%C2%B7%EC%9D%B8%EA%B0%80-%EB%8F%84%EB%A9%94%EC%9D%B8) |
+| 동행모집 | 모집글, 참여·퇴장, 정원 및 상태 전이 | [동행 모집 도메인 문서](https://github.com/100-hours-a-week/KTB4-3rd-wiki/wiki/%5BBE-%ED%85%8C%ED%81%AC%EC%8A%A4%ED%8E%99%5D-%EB%8F%99%ED%96%89-%EB%AA%A8%EC%A7%91-%EB%8F%84%EB%A9%94%EC%9D%B8) |
+| 커뮤니티 | 게시글, 지도 핀 및 댓글 | [커뮤니티 도메인 문서](https://github.com/100-hours-a-week/KTB4-3rd-wiki/wiki/%5BBE-%ED%85%8C%ED%81%AC%EC%8A%A4%ED%8E%99%5D-%EC%BB%A4%EB%AE%A4%EB%8B%88%ED%8B%B0-%EB%8F%84%EB%A9%94%EC%9D%B8) |
+| 채팅·신고 | 채팅방, 메시지, 읽음 처리 및 신고 | [채팅 도메인 문서](https://github.com/100-hours-a-week/KTB4-3rd-wiki/wiki/%5BBE-%ED%85%8C%ED%81%AC%EC%8A%A4%ED%8E%99%5D-%EC%B1%84%ED%8C%85-%EB%8F%84%EB%A9%94%EC%9D%B8) |
+| 알림 | 알림 저장, 조회, 읽음 처리 및 향후 발송 구조 | [알림 도메인 문서](https://github.com/100-hours-a-week/KTB4-3rd-wiki/wiki/%5BBE-%ED%85%8C%ED%81%AC%EC%8A%A4%ED%8E%99%5D-%EC%95%8C%EB%A6%BC-%EB%8F%84%EB%A9%94%EC%9D%B8) |
+
+> 새로운 도메인 문서를 추가할 때는 이 표와 `_Sidebar`에도 링크를 함께 추가합니다.
+
+---
+
 ## 개발 일정
 | 기간 | 주요 작업 |
 |------|-------------|
