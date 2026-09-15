@@ -118,7 +118,9 @@ deploy |
 <br />
 
 ## ERD
-> ERD 이미지 또는 링크 삽입
+1. [ERD Cloud](https://www.erdcloud.com/d/bFLCWE9QxAGPRXRBx)
+2. [ERD 테이블 정의서](https://github.com/orgs/100-hours-a-week/projects/378/views/1?pane=issue&itemId=239858595&issue=100-hours-a-week%7CKTB4-3rd-wiki%7C46)
+
 
 <br />
 
