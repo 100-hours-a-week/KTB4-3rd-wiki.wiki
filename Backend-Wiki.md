@@ -53,7 +53,6 @@
 | 채팅·신고 | 채팅방, 메시지, 읽음 처리 및 신고 | [채팅 도메인 문서](https://github.com/100-hours-a-week/KTB4-3rd-wiki/wiki/%5BBE-%ED%85%8C%ED%81%AC%EC%8A%A4%ED%8E%99%5D-%EC%B1%84%ED%8C%85-%EB%8F%84%EB%A9%94%EC%9D%B8) |
 | 알림 | 알림 저장, 조회, 읽음 처리 및 향후 발송 구조 | [알림 도메인 문서](https://github.com/100-hours-a-week/KTB4-3rd-wiki/wiki/%5BBE-%ED%85%8C%ED%81%AC%EC%8A%A4%ED%8E%99%5D-%EC%95%8C%EB%A6%BC-%EB%8F%84%EB%A9%94%EC%9D%B8) |
 
-> 새로운 도메인 문서를 추가할 때는 이 표와 `_Sidebar`에도 링크를 함께 추가합니다.
 
 ---
 
