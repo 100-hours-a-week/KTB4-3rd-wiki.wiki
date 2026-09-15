@@ -158,7 +158,7 @@ typescript/dot-notation | error | 가능한 경우 obj['key'] 대신 obj.key를 
 typescript/non-nullable-type-assertion-style | error | 단순 null 제거에는 as 대신 non-null assertion 사용을 권장합니다.
 typescript/prefer-find | error | filter()[0] 대신 find() 사용을 권장합니다.
 typescript/prefer-includes | error | indexOf() !== -1 대신 includes() 사용을 권장합니다.
-typescript/prefer-nullish-coalescing | error | `
+typescript/prefer-nullish-coalescing | error | ||보다 ??를 사용하도록 권장하는 규칙
 typescript/prefer-regexp-exec | error | String.match 대신 RegExp.exec 사용을 권장합니다.
 typescript/prefer-string-starts-ends-with | error | 문자열 검색 대신 startsWith, endsWith 사용을 권장합니다.
 typescript/array-type | error | 배열 타입을 T[] 형식으로 통일합니다.
