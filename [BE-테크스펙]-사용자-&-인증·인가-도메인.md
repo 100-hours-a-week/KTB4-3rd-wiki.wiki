@@ -1,3 +1,5 @@
+# 사용자·인증 도메인 테크 스펙
+
 ## 목차
 
 1. [배경](#배경-background)
@@ -19,7 +21,7 @@
 #### 핵심 결과 (Key Results)
 
 - 회원가입 화면 진입 → 가입 완료 전환율 70% 달성
-- 전체 사용자 대비 택시팟 매칭에 필요한 정산 계좌 등록율 50% 달성
+- 전체 사용자 대비 택시팟 매칭에 필요한 정산 계좌 등록률 50% 달성
 
 ### 문제 정의 (Problem)
 
@@ -48,7 +50,6 @@
 
 **이번 프로젝트에서 다루지 않는 내용:**
 
-- **신고 누적에 따른 제재 · 정지**: 신고 정책이 확정되지 않았습니다. 또한 택시팟과 카풀 채팅방에서 신고 절차가 이루어지기 때문에 추후 채팅 도메인 확정 이후 후속 과제로 진행합니다.
 - **가장 최근 조회한 사용자의 현재 위치 저장**: 사용자 위치 주변 게시글 조회 화면에서 수행되는 기능으로, 순수 사용자 정보만을 다루는 이번 범위에 포함되지 않습니다.
 - **계좌 삭제**: 계좌 정보를 삭제하는 기능은 추후 필요해지는 시점에 추가합니다.
 
@@ -68,6 +69,7 @@
 - `oauth_accounts`: 소셜 로그인 계정 정보 (소셜 로그인 계정 ID, 사용자 ID, OAuth 공급자, OAuth 계정 식별자, 연동 시각 등)
 - `ride_preferences`: 동승 선호도 정보 (사용자 ID, 대화 선호도, 흡연 여부, 음악 선호도, 반려동물 동반 선호도 등)
 - `owned_cars`: 자차 정보 (자차 ID, 소유주 ID, 차종, 차량번호)
+- `reports`: 사용자 또는 메시지 신고 정보 (신고자, 피신고자, 신고 메시지, 신고 사유, 상세 사유, 신고 시각)
 
 #### DDL (Data Definition Language)
 
@@ -125,6 +127,8 @@ CREATE TABLE owned_cars (
 );
 ```
 
+> **확인 필요:** 원문에는 `reports` 테이블 DDL이 포함되어 있지 않습니다. 중복 신고 방지를 위한 Unique 제약과 조회 인덱스를 포함하여 DDL을 추가해야 합니다.
+
 
 ### API 명세 (API Specifications)
 
@@ -146,6 +150,7 @@ CREATE TABLE owned_cars (
     - 내 차량 목록 조회 API
     - 차량 정보 수정 API
     - 차량 삭제 API
+    - 신고하기 API
 
 ---
 
@@ -757,6 +762,86 @@ CREATE TABLE owned_cars (
 
 <br>
 
+#### 신고하기 API
+
+- **API 명세:**
+    - `POST /reports`
+    - **API 문서:** 링크 추가 필요
+- **권한:**
+    - 로그인한 사용자 `Authorization: Bearer {access_token}`
+- **구현 상세:**
+    - **클래스 배치:**
+
+        | 클래스 | 메서드 |
+        | --- | --- |
+        | `ReportController` | `report(ReportRequest request)` |
+        | `ReportService` | `report(Long reporterId, ReportCommand command)` |
+        | `ReportRepository` | `existsUserReport(reporterId, reportedUserId)` · `save(Report report)` |
+        | `UserRepository` | `existsById(Long id)` |
+        | `MessageQueryPort` | `findReportable(Long messageId)` — 메시지 신고 시 `sender_id`와 `type` 확인 |
+        | `Report` | `create(...)` |
+
+    - **요청 본문:**
+        - `reported_user_id`(필수): 피신고자 ID
+        - `reported_message_id`(선택): 메시지 신고일 때 신고 대상 메시지 ID
+        - `reason`(필수): `ABUSE`, `UNSETTLED`, `NO_SHOW`, `ETC` 중 하나
+        - `reason_text`(선택): 최대 500자이며 `reason='ETC'`이면 필수
+
+    - **신고 유형 판별:** 별도의 `target_type`을 사용하지 않는다. `reported_message_id`가 없으면 사용자 신고, 있으면 메시지 신고로 처리한다.
+
+    - **요청 예시:**
+
+        ```json
+        {
+          "reported_user_id": 7,
+          "reported_message_id": null,
+          "reason": "NO_SHOW",
+          "reason_text": null
+        }
+        ```
+
+    - **요청 DTO:** `ReportRequest` record
+
+        | 필드 | 검증 | `reason` |
+        | --- | --- | --- |
+        | `reported_user_id` | `@NotNull` | `REQUIRED` |
+        | `reported_message_id` | 선택 | - |
+        | `reason` | `@NotNull` 및 Enum 바인딩 | `REQUIRED` · `INVALID_ENUM` |
+        | `reason_text` | `@Size(max=500)` | `MAX_LENGTH` |
+        | `reason`, `reason_text` | `@ReasonTextRequired` — `reason='ETC'`이면 `reason_text` 필수 | `REQUIRED`, `field=reason_text` |
+
+    - **처리 로직:**
+        1. Bean Validation으로 형식을 검증한다. 실패하면 `422 VALIDATION_ERROR`를 반환한다.
+        2. `reported_user_id == reporter_id`이면 자기 자신에 대한 신고로 판단하여 `422 VALIDATION_ERROR`를 반환한다.
+        3. 신고 대상을 확인한다.
+            1. 사용자 신고: `users`에서 피신고자 존재 여부를 확인한다. 없으면 `404 NOT_FOUND`를 반환한다.
+            2. 메시지 신고: 메시지가 존재하고 `sender_id = reported_user_id`, `type = 'TEXT'`인지 확인한다. 불일치하면 `422 VALIDATION_ERROR`를 반환한다.
+            3. 본인의 메시지와 시스템 메시지는 신고할 수 없다.
+        4. 중복 신고 여부를 확인한다. 중복이면 `409 DUPLICATE_REPORT`를 반환한다.
+            1. 메시지 신고: `(reporter_id, reported_message_id)` Unique 제약 위반을 Insert 시점에 처리한다.
+            2. 사용자 신고: `reported_message_id IS NULL` 조건으로 `existsUserReport(reporterId, reportedUserId)`를 조회한다.
+            3. 동일한 사용자가 작성한 서로 다른 메시지는 각각 신고할 수 있으며 사용자 신고 횟수와 별도로 관리한다.
+        5. 인증 사용자 ID를 `reporter_id`로 사용하여 `reports` 행을 생성한다.
+        6. `201 Created`, `Location: /reports/{id}`와 신고 정보를 반환한다.
+
+    - **응답 예시:**
+
+        ```json
+        {
+          "message": "신고가 접수되었습니다",
+          "data": {
+            "report_id": 4,
+            "created_at": "2026-09-06T09:00:00"
+          }
+        }
+        ```
+
+    - **트랜잭션 관리:** 사용자 신고의 중복 검사와 `reports` Insert를 하나의 트랜잭션으로 처리한다.
+
+> **동시성 확인 필요:** 사용자 신고는 `reported_message_id`가 `NULL`이므로 일반적인 Unique 제약만으로 중복을 완전히 방지하기 어렵습니다. 동시에 들어온 요청까지 차단할 수 있는 별도 제약이나 잠금 전략을 결정해야 합니다.
+
+<br>
+
 ### 기술 스택 (Technology Stack)
 
 - **Backend**: Java 25
@@ -787,6 +872,8 @@ CREATE TABLE owned_cars (
     (로그인 CSRF 방어) `SameSite=Lax`
 - `redirect_uri`: 카카오가 인가 코드를 실어 브라우저를 되돌려 보낼 주소. 카카오 개발자 콘솔에 등록된 값만 허용되며, 우리는 백엔드 콜백 주소를 등록함.
 - same-site: 프론트와 백엔드가 같은 등록 가능 도메인 아래에 있는 상태. 쿠키 `SameSite=Strict`가 성립하는 전제
+- 사용자 신고: `reported_message_id` 없이 특정 사용자를 신고하는 방식. 신고자와 피신고자 조합당 한 번만 허용
+- 메시지 신고: `reported_message_id`로 특정 사용자 메시지를 신고하는 방식. 본인 메시지와 시스템 메시지는 신고 대상에서 제외
 - 오류 코드:
     - `VALIDATION_ERROR`: 형식 검증 실패. 본문이면 `422`, 쿼리 · 경로면 `400`
     - `NICKNAME_DUPLICATE`: 닉네임 중복 (`409`)
@@ -796,3 +883,4 @@ CREATE TABLE owned_cars (
     - `ACTIVE_HOST_EXISTS`: 진행 중인 동행의 방장이라 탈퇴 불가 (`409`)
     - `BANK_ACCOUNT_REQUIRED`: 정산 계좌 미등록 상태에서 택시팟 시작 시도 (`422`)
     - `RIDE_PREFERENCE_REQUIRED` · `CAR_REGISTRATION_REQUIRED`: 카풀 등록·요청 시 선호도·차량 미등록 (`422`)
+    - `DUPLICATE_REPORT`: 동일한 사용자 또는 메시지를 이미 신고함 (`409`)
