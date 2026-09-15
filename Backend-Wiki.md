@@ -47,7 +47,7 @@
 
 | 도메인 | 주요 범위 | 문서 |
 | --- | --- | --- |
-| 사용자·인증 | 회원가입, 로그인, 세션, 계좌, 동승 선호도, 차량 | [사용자 도메인 문서](https://github.com/100-hours-a-week/KTB4-3rd-wiki/wiki/%5BBE-%ED%85%8C%ED%81%AC%EC%8A%A4%ED%8E%99%5D-%EC%9C%A0%EC%A0%80-&-%EC%9D%B8%EC%A6%9D%C2%B7%EC%9D%B8%EA%B0%80-%EB%8F%84%EB%A9%94%EC%9D%B8) |
+| 사용자·인증 | 회원가입, 로그인, 세션, 계좌, 동승 선호도, 차량 | [사용자 & 인증·인가 도메인 문서](https://github.com/100-hours-a-week/KTB4-3rd-wiki/wiki/%5BBE-%ED%85%8C%ED%81%AC%EC%8A%A4%ED%8E%99%5D-%EC%9C%A0%EC%A0%80-&-%EC%9D%B8%EC%A6%9D%C2%B7%EC%9D%B8%EA%B0%80-%EB%8F%84%EB%A9%94%EC%9D%B8) |
 | 동행모집 | 모집글, 참여·퇴장, 정원 및 상태 전이 | [동행 모집 도메인 문서](https://github.com/100-hours-a-week/KTB4-3rd-wiki/wiki/%5BBE-%ED%85%8C%ED%81%AC%EC%8A%A4%ED%8E%99%5D-%EB%8F%99%ED%96%89-%EB%AA%A8%EC%A7%91-%EB%8F%84%EB%A9%94%EC%9D%B8) |
 | 커뮤니티 | 게시글, 지도 핀 및 댓글 | [커뮤니티 도메인 문서](https://github.com/100-hours-a-week/KTB4-3rd-wiki/wiki/%5BBE-%ED%85%8C%ED%81%AC%EC%8A%A4%ED%8E%99%5D-%EC%BB%A4%EB%AE%A4%EB%8B%88%ED%8B%B0-%EB%8F%84%EB%A9%94%EC%9D%B8) |
 | 채팅·신고 | 채팅방, 메시지, 읽음 처리 및 신고 | [채팅 도메인 문서](https://github.com/100-hours-a-week/KTB4-3rd-wiki/wiki/%5BBE-%ED%85%8C%ED%81%AC%EC%8A%A4%ED%8E%99%5D-%EC%B1%84%ED%8C%85-%EB%8F%84%EB%A9%94%EC%9D%B8) |
