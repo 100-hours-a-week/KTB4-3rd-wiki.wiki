@@ -11,8 +11,8 @@
 - **가설 (Hypothesis):** 출발지·목적지·출발 시간이 같은, 신원이 확보된 사용자들을 매칭시켜주고, 그 과정에서 택시비 기록, 송금 인증을 서버에서 관여한다면 사용자들은 모르는 사람들과의 택시팟에 참여할 것이고, 지속적인 참여를 위해 부정한 행동을 하지 않을 것이다.
 
 - **관련 자료:**
-  - 기능 정의서: https://www.figma.com/design/iE3aNkkCNl2OgCSQ0mOiZz/KTB-%ED%8C%80%ED%94%84%EB%A1%9C%EC%A0%9D%ED%8A%B8---3%EC%A1%B0-%EB%AA%A8%EC%97%AC%ED%83%80?node-id=7223-21707&t=wAi9TNyD7sQCLcSX-1
-  - API 명세서: https://docs.google.com/spreadsheets/d/1WLFU62fWcBZwKfZSKxbjSNSo9kyhKXRecp1C25Pqkh4/edit?gid=224571766#gid=224571766
+  - [기능 정의서](https://www.figma.com/design/iE3aNkkCNl2OgCSQ0mOiZz/KTB-%ED%8C%80%ED%94%84%EB%A1%9C%EC%A0%9D%ED%8A%B8---3%EC%A1%B0-%EB%AA%A8%EC%97%AC%ED%83%80?node-id=7223-21707&t=wAi9TNyD7sQCLcSX-1)
+  - [API 명세서](https://docs.google.com/spreadsheets/d/1WLFU62fWcBZwKfZSKxbjSNSo9kyhKXRecp1C25Pqkh4/edit?gid=224571766#gid=224571766)
 
 ---
 
