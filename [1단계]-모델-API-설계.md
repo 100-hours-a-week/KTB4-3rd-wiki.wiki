@@ -16,8 +16,7 @@
 | ------ | ------------- | --------- |
 | POST   | `/taxi_meter` | 미터기       |
 | POST   | `/receipt`    | 영수증       |
-| POST   | `/congestion_batch`   | 신규 게시글·댓글 접수 (AI 제공, Spring 호출) |
-| POST   | `/congestion_results`   | 핀 결과 수신 (Spring 제공, AI 호출·경로 제안) |
+| POST   | `/congestion-analyses`   | 혼잡도 분석 (AI 제공, Spring 호출) |
 
 
 ---
@@ -46,35 +45,37 @@ class ReceiptRequest(BaseModel):
 ### 혼잡도 입력스키마
 
 ```python
-from pydantic import BaseModel, Field
+from typing import Annotated, Literal
+from pydantic import BaseModel, Field, StringConstraints, model_validator
 
 
-class CongestionComment(BaseModel):
-    comment_id: int = Field(gt=0)
+class CongestionSignal(BaseModel):
+    kind: Literal["POST", "COMMENT"]
+    signal_id: int = Field(gt=0)
     post_id: int = Field(gt=0)
     author_key: str
     created_at: str
     content: str = Field(min_length=1, max_length=500)
 
-
-class CongestionPost(BaseModel):
-    post_id: int = Field(gt=0)
-    author_key: str
-    created_at: str
-    content: str = Field(min_length=1, max_length=500)
-
-
-class CongestionPinInput(BaseModel):
-    pin_id: int = Field(gt=0)
-    location_name: str
-    posts: list[CongestionPost]
-    comments: list[CongestionComment]
+    @model_validator(mode="after")
+    def check_parent(self):
+        if self.kind == "POST" and self.post_id != self.signal_id:
+            raise ValueError("POST는 post_id가 자기 자신이어야 한다")
+        if self.kind == "COMMENT" and self.post_id == self.signal_id:
+            raise ValueError("COMMENT는 자기 자신을 부모로 가질 수 없다")
+        return self
 
 
-class CongestionBatchRequest(BaseModel):
+class CongestionSpotInput(BaseModel):
+    spot_id: int = Field(gt=0)
+    spot_name: str
+    signals: list[CongestionSignal]
+
+
+class CongestionAnalysisRequest(BaseModel):
     request_id: str
     requested_at: str
-    pins: list[CongestionPinInput]
+    spots: list[CongestionSpotInput]
 ```
 
 ### 미터기 출력스키마
@@ -95,230 +96,167 @@ class ReceiptResponse(BaseModel):
     send_time: str # 보낸 날짜와 시각
     success : bool # 성공 여부
 ```
-### 혼잡도 접수 응답·결과 전달 스키마
+### 혼잡도 출력스키마
 
 ```python
-from typing import Literal
-from pydantic import BaseModel, Field
-
-
-class CongestionBatchResponse(BaseModel):
-    request_id: str
-    requested_at: str
-    status: Literal["ACCEPTED"]
-
-
-class CongestionPinResult(BaseModel):
-    pin_id: int = Field(gt=0)
-    status: Literal["SUCCESS", "PARTIAL", "FAILED"]
-    overall_level: Literal["LOW", "MEDIUM", "HIGH", "UNKNOWN"] | None
-    summary: str | None = Field(max_length=40)
+class CongestionSpotResult(BaseModel):
+    spot_id: int = Field(gt=0)
+    analysis_status: Literal["SUCCESS", "PARTIAL", "FAILED"]
+    congestion_level: Literal["LOW", "MEDIUM", "HIGH", "UNKNOWN"] | None
+    cause_summary: Annotated[str, StringConstraints(max_length=40)] | None
     last_reported_at: str | None
-    result_version: int = Field(gt=0)
-    computed_at: str
     is_conflicted: bool | None
-    report_count: int | None = Field(ge=0)
+    report_count: int | None = Field(default=None, ge=0)
 
 
-class CongestionResultRequest(BaseModel):
-    delivery_id: str
-    pins: list[CongestionPinResult]
-
-
-class CongestionResultResponse(BaseModel):
-    delivery_id: str
-    status: Literal["ACKNOWLEDGED"]
+class CongestionAnalysisResponse(BaseModel):
+    request_id: str
+    computed_at: str
+    spots: list[CongestionSpotResult]
+    resend_post_ids: list[int]
 ```
+
 
 ### 혼잡도 연동 개요
 
-**Spring은 60초마다 신규 게시글·댓글을 보내고 AI는 저장 후 접수 확인을 응답한다. 분석이 끝나면 AI가 Spring의 결과 수신 API로 변경된 핀 결과를 전달한다.**
+**Spring은 60초마다 신규 게시글·댓글을 모아 보내고, AI는 같은 요청의 응답으로 스팟별 혼잡도를 돌려준다.**
 
-AI는 글 묶음의 이전 상태·요약과 신규 내용을 분석하고 최근 20분의 유효한 제보를 기준으로 핀 결과를 계산한다. 접수 확인과 분석 완료는 서로 다른 시점이다. 새로운 제보가 없어도 시간 경과로 결과가 달라지면 AI가 갱신 결과를 보낸다.
+AI는 이미 판정한 신호와 최근 글 묶음의 원문을 메모리에 보관하고, 이번에 받은 신규 신호만 모델로 분석한다. 최종 등급은 최근 20분의 유효한 단계 제보를 근거로 계산한다. 보관 중인 문맥이 없어 판정할 수 없는 글 묶음은 응답에 담아 다음 주기에 다시 받는다.
 
-- **핀:** Spring이 지정한 지도상의 위치. `pin_id`로 연결한다.
-- **글 묶음:** 게시글 1개와 그 게시글에 달린 댓글. `post_id`로 연결한다.
-- **접수 확인:** 신규 데이터가 저장됐다는 응답. 혼잡도 계산 완료를 뜻하지 않는다.
-- **결과 전달:** AI가 Spring API를 호출해 최종 핀 결과 또는 처리 실패 상태를 알리는 요청.
-
-`/congestion_results`는 Spring 측 신규 경로 제안이며 연동 전에 확정한다.
+- **스팟(spot):** 혼잡도를 표시하는 지도상의 위치. `spot_id`로 연결한다. 백엔드 `congestion_spots`의 행에 대응한다.
+- **신호(signal):** 이번에 전달된 게시글 또는 댓글 한 건. `kind`와 `signal_id`로 식별한다.
+- **글 묶음:** 게시글 1개와 그 게시글에 달린 댓글. `post_id`로 연결하며 문맥 보관의 단위다.
+- **단계 제보:** 신호 중 혼잡 단계가 `LOW`·`MEDIUM`·`HIGH`로 판정된 것. 등급 계산에는 이것만 쓴다.
 
 #### 공통 규칙
 
 - 이 절의 규칙은 기능 3에만 적용한다. 요청·응답은 `Content-Type: application/json`을 사용한다.
 - 스키마의 모든 필드는 필수 키다. `| None` 필드만 `null`을 허용한다. 빈 목록은 `[]`로 보낸다.
 - 시각은 `Z` 또는 `+09:00`처럼 시간대가 포함된 ISO 8601 형식이다. `created_at`은 최초 작성 시각이다.
-- `pin_id`, `post_id`, `comment_id`는 Spring의 양의 정수 ID다. 게시글 ID와 댓글 ID의 숫자는 같을 수 있으며 종류별로 구분한다.
-- `request_id`, `delivery_id`, `author_key`, `location_name`은 비어 있지 않은 문자열이다.
-- 아래 클래스는 필드 구조를 보여준다. 빈 문자열, 시각, 중복 ID, 상태별 필드 조건은 본문의 규칙에 따라 별도 검증한다.
+- `spot_id`, `signal_id`, `post_id`는 Spring의 양의 정수 ID다.
+- `kind`가 `POST`면 `post_id`는 자기 `signal_id`와 같고, `COMMENT`면 부모 게시글의 ID다.
+- 신호의 유일성 기준은 `(kind, signal_id)` 조합이다. 게시글 100번과 댓글 100번이 같은 요청에 있는 것은 정상이다.
+- `request_id`, `author_key`, `spot_name`은 비어 있지 않은 문자열이다.
+- 현재 서비스에는 게시글 수정·삭제와 대댓글이 없다. 이번 계약은 신규 게시글·댓글만 다룬다.
 
-### A. 신규 게시글·댓글 접수 — Spring → AI
+---
 
-`POST /congestion_batch`
+### A. 요청 작성 규칙 — Spring
 
-#### 요청 필드
+1. 60초마다 직전 주기에 작성된 신규 게시글·댓글을 보낸다. 최근 60초를 조회하되 이전 주기에서 전송하지 못한 항목이 있으면 함께 싣는다.
+2. 게시글과 댓글을 각각 조회하더라도 요청에서는 한 `signals` 배열에 담는다. 작성 시각 오름차순, 동시각이면 `signal_id` 순으로 정렬한다.
+3. 모든 신호는 자신이 속한 스팟에 배치한다. 같은 게시글을 여러 스팟에 배정하지 않는다.
+4. 게시글 본문은 최초 전달 때 한 번만 보낸다. 그 뒤 댓글만 추가되면 `kind="COMMENT"`와 `post_id`만 실어 보내며 원글 본문을 반복하지 않는다.
+5. 같은 작성자는 게시글·댓글·스팟·주기에 걸쳐 같은 `author_key`를 사용한다. 작성자별 최신 한 건만 남기는 사전 제거는 하지 않는다.
+6. 한 요청 안에서 `spot_id`는 중복되지 않고 `(kind, signal_id)`도 중복되지 않는다. 여러 댓글이 같은 `post_id`를 참조하는 것은 정상이다.
+7. `created_at <= requested_at`이어야 한다. 전달 지연으로 20분이 지난 신호도 보낼 수 있지만 오래된 제보가 현재 혼잡도 근거로 되살아나지는 않는다. 제보 유효 시간은 작성 시각 기준이다.
+8. 신규 항목이 없어도 호출한다. 시간이 지나 제보가 만료되면 결과가 달라지므로 `spots=[]`로 보내 현재 결과를 받는다.
+9. 직전 응답에 `resend_post_ids`가 있으면 이번 요청에 해당 글 묶음을 통째로 싣는다(아래 6절).
+10. 본문은 자동 절단하지 않는다. 한 요청의 크기를 넘으면 신규 항목을 여러 요청으로 나누되 같은 신호 ID를 유지한다. HTTP 바이트·항목 수 상한은 연동 전 정한다.
 
-| 필드 | 의미 |
-| --- | --- |
-| `request_id` | Spring이 생성한 전달 요청 ID. 동일 요청 재전송 시 유지한다. |
-| `requested_at` | Spring이 이번 전달 요청을 구성한 시각. 재전송 시 유지하며 AI의 분석 완료 시각이나 집계 기준 시각을 뜻하지 않는다. |
-| `pins` | 이번에 전달할 신규 항목이 있는 핀 목록. |
-| `pins[].pin_id` | Spring이 지정한 핀 ID. |
-| `pins[].location_name` | 핀의 위치명. |
-| `pins[].posts` | 이 핀의 신규 게시글 목록. 댓글만 추가됐으면 `[]`. |
-| `posts[].post_id` | 신규 게시글 ID. |
-| `posts[].author_key` | 게시글 작성자 구분 키. |
-| `posts[].created_at` | 게시글 최초 작성 시각. |
-| `posts[].content` | 게시글 본문, 1~500자. |
-| `pins[].comments` | 이 핀의 신규 댓글 목록. 게시글만 추가됐으면 `[]`. |
-| `comments[].comment_id` | 신규 댓글 ID. |
-| `comments[].post_id` | 댓글이 속한 원글 ID. 해당 원글이 이번 `posts`에 없어도 된다. |
-| `comments[].author_key` | 댓글 작성자 구분 키. |
-| `comments[].created_at` | 댓글 최초 작성 시각. |
-| `comments[].content` | 댓글 본문, 1~500자. |
+---
 
-#### Spring 요청 작성 규칙
+### B. 응답과 결과 적용
 
-1. 60초마다 신규 항목과 아직 접수 확인을 받지 못한 항목을 보낸다. 최근 60초에 작성된 항목만 조회해 미전달 자료를 누락하지 않는다.
-2. 게시글은 최초 전달 때 `posts`에 넣는다. 그 뒤 댓글만 추가됐다면 원글 본문을 다시 보내지 않고 `comments`에 새 댓글과 `post_id`를 넣는다.
-3. 같은 요청에 신규 원글과 댓글을 함께 넣을 수 있다. 모든 항목은 자신이 속한 핀에 배치하고 같은 원글을 여러 핀에 배정하지 않는다.
-4. AI는 보관한 이전 상태·요약으로 댓글을 해석한다. 부모의 이전 상태가 없거나 문맥이 부족한 경우 추가 원문 조회 없이 불확실하게 판정할 수 있다. Spring이 가짜 부모 본문을 채우거나 댓글을 게시글로 바꿔 보내지 않는다.
-5. 같은 작성자는 게시글·댓글·핀·전달 주기에 걸쳐 같은 `author_key`를 사용한다. Spring은 작성자별 최신 한 건만 남기는 사전 제거를 하지 않는다.
-6. 현재 서비스에는 게시글 수정·삭제와 대댓글 기능이 없다. 이번 계약은 신규 게시글·댓글만 다룬다. 댓글은 작성 시각, 동시각이면 `comment_id` 순으로 보낸다. 명시적인 부모 댓글 관계를 새로 만들지 않는다.
-7. 한 요청에서 `pin_id`, `post_id` 목록의 게시글 ID, `comment_id`는 각각 중복되지 않는다. 여러 댓글이 같은 `post_id`를 참조하는 것은 정상이다.
-8. `created_at <= requested_at`이어야 한다. 전달 지연으로 20분이 지난 항목도 접수할 수 있지만 오래된 제보가 현재 혼잡도 근거로 되살아나지는 않는다. 제보 유효 시간은 작성 시각 기준이다.
-9. 신규·미전달 항목이 없으면 호출을 생략할 수 있다. `pins=[]` 또는 빈 `posts`·`comments`는 삭제나 비활성화 명령이 아니다. 요청에 없는 핀의 결과도 AI가 필요에 따라 갱신한다.
-
-본문은 자동 절단하지 않는다. 한 요청의 크기를 초과하면 신규 항목을 여러 요청으로 나누되 같은 게시글·댓글 ID를 유지한다. HTTP 바이트·항목 수 상한은 연동 전 정한다.
-
-#### 접수 응답 — 202 Accepted
+#### 응답 필드
 
 | 필드 | 의미 |
 | --- | --- |
-| `request_id` | 접수한 요청의 값을 그대로 반환한다. |
-| `requested_at` | 접수한 요청의 값을 그대로 반환한다. |
-| `status` | `ACCEPTED`. 모든 항목이 저장됐거나 이미 동일한 항목으로 접수됐음을 뜻한다. |
+| `request_id` | 처리한 요청의 값을 그대로 반환한다. |
+| `computed_at` | 이번 결과를 계산한 기준 시각. `requested_at`과 구분한다. |
+| `spots` | 이번 응답에 담긴 스팟 결과 목록. |
+| `spots[].spot_id` | Spring이 결과를 저장할 스팟 ID. |
+| `spots[].analysis_status` | `SUCCESS`, `PARTIAL`, `FAILED`. 아래 적용 표를 따른다. |
+| `spots[].congestion_level` | 최종 혼잡 단계 `LOW`, `MEDIUM`, `HIGH`, `UNKNOWN`. 부분 처리·실패 시 `null`. |
+| `spots[].cause_summary` | 대표 원인 1개의 정형 문장. 공백·문장부호 포함 40자 이내. 원인이 없거나 충돌이 있으면 `null`. |
+| `spots[].last_reported_at` | 집계에 사용한 단계 제보 중 가장 최근 작성 시각. 근거 없음·부분 처리·실패 시 `null`. |
+| `spots[].is_conflicted` | 등급 집계의 충돌 여부. 부분 처리·실패 시 `null`. |
+| `spots[].report_count` | 집계에 사용한 작성자별 단계 제보 수. 부분 처리·실패 시 `null`. |
+| `resend_post_ids` | 문맥이 없어 판정하지 못한 글 묶음의 `post_id` 목록. 없으면 `[]`. |
 
-요청 전체를 검증한 뒤 저장하고 응답한다. 일부만 접수한 것을 `ACCEPTED`로 응답하지 않는다. 분석 완료를 기다리지 않으며 접수 응답에는 `pins` 결과를 넣지 않는다.
-
-#### 중복 전달
-
-- 같은 요청을 재전송하면 `request_id`, `requested_at`, 본문을 유지한다. 응답이 유실됐더라도 AI는 저장 여부를 확인해 다시 접수 확인을 반환한다.
-- 항목 구성을 바꾸거나 요청을 나누면 새 `request_id`를 사용한다. 개별 항목은 게시글의 `post_id`, 댓글의 `comment_id`로 중복을 구분하므로 요청 ID가 달라도 재적용하지 않는다.
-- 같은 요청 ID 또는 동일 종류의 항목 ID가 기존 접수 내용과 충돌하면 `409`다. 오류 없이 같은 자료를 다시 받은 경우는 성공으로 확인한다.
-- 신규 전용 서비스에서는 기존 항목 ID를 신규 변경의 식별자로 사용한다. 별도의 `event_id`, `event_version`, `signal_id`는 추가하지 않는다.
-
-### B. 핀 결과 전달 — AI → Spring
-
-`POST /congestion_results` — Spring에서 제공할 경로 제안
-
-#### 전달 필드
-
-| 필드 | 의미 |
-| --- | --- |
-| `delivery_id` | AI가 생성한 결과 전달 ID. 같은 전달을 재시도할 때 유지한다. |
-| `pins` | 결과 또는 처리 상태가 바뀐 핀 목록. 특정 접수 요청의 핀 목록과 일치할 필요는 없다. |
-| `pins[].pin_id` | Spring이 결과를 저장할 핀 ID. |
-| `pins[].status` | `SUCCESS`, `PARTIAL`, `FAILED`. 아래 적용 표를 따른다. |
-| `pins[].overall_level` | 최종 혼잡 단계 `LOW`, `MEDIUM`, `HIGH`, `UNKNOWN`. 부분 처리·실패 시 `null`. |
-| `pins[].summary` | 대표 원인 1개의 정형 문장. 공백·문장부호 포함 40자 이내. 원인이 없거나 문장 생성 실패 시 `null`. |
-| `pins[].last_reported_at` | 실제 집계에 사용한 유효 제보 중 가장 최근 작성 시각. 근거 없음·부분 처리·실패 시 `null`. |
-| `pins[].result_version` | 해당 핀의 결과·처리 상태가 갱신될 때 증가하는 양의 정수. 최신 여부를 비교하는 기준. |
-| `pins[].computed_at` | 이번 결과 또는 처리 상태를 계산한 시각. 최초 요청 시각과 구분한다. |
-| `pins[].is_conflicted` | 등급 집계의 충돌 여부. 부분 처리·실패 시 `null`. |
-| `pins[].report_count` | 실제 집계에 사용한 작성자별 유효 제보 수. 부분 처리·실패 시 `null`. |
-
-`delivery_id`는 최초 접수의 `request_id`와 다른 목적이다. 하나의 핀 결과에 여러 접수 요청이 반영될 수 있다. 신규 접수 없이 시간 경과로 결과가 바뀔 수도 있다. Spring은 접수 요청에 대한 대기가 끝났다는 이유로 결과를 거절하지 않는다.
+응답에는 이번 요청에 포함된 스팟을 모두 담는다. 요청에 없던 스팟이라도 시간 경과로 결과가 달라졌다면 함께 담는다. 응답에 없는 스팟은 변경이 없다는 뜻이며 Spring은 자체 만료 규칙만 계속 적용한다.
 
 #### 상태별 필드 조건과 Spring 처리
 
 | 상태 | 필드 조건 | Spring 처리 |
 | --- | --- | --- |
-| `SUCCESS` + `LOW/MEDIUM/HIGH` | `report_count >= 1`, `last_reported_at` 있음. `is_conflicted`는 boolean. | 정상 결과를 저장한다. 충돌 여부와 제보 수를 함께 사용할 수 있다. |
-| `SUCCESS` + `UNKNOWN`, 유효 제보 있음 | 등급 동률. `report_count >= 2`, `is_conflicted=true`, `last_reported_at` 있음, `summary=null`. | 제보 간 충돌로 등급을 정하지 못한 상태로 저장한다. |
-| `SUCCESS` + `UNKNOWN`, 유효 제보 없음 | `report_count=0`, `is_conflicted=false`, `summary=null`, `last_reported_at=null`. | 기존 혼잡도 표시를 내린다. 핀 위치 자체는 삭제하지 않는다. |
-| `PARTIAL` | 현재 계산 대상의 일부 분석 실패. 등급·요약·제보 시각·충돌·제보 수는 모두 `null`. | 최근 처리 상태만 갱신하고 마지막 정상 결과를 만료 전까지만 유지한다. |
-| `FAILED` | 현재 계산 대상에 대한 분석·결과 구성이 실패. 위와 같이 결과 필드 5개는 모두 `null`. | 최근 처리 상태만 갱신하고 마지막 정상 결과를 만료 전까지만 유지한다. |
+| `SUCCESS` + `LOW`/`MEDIUM`/`HIGH` | `report_count >= 1`, `last_reported_at` 있음. `is_conflicted`는 boolean. 충돌이 있거나 근거가 1건이면 `cause_summary=null`일 수 있다. | 정상 결과를 저장한다. |
+| `SUCCESS` + `UNKNOWN`, 제보 있음 | 등급 동률. `report_count >= 2`, `is_conflicted=true`, `last_reported_at` 있음, `cause_summary=null`. | 제보 충돌로 등급을 정하지 못한 상태로 저장한다. |
+| `SUCCESS` + `UNKNOWN`, 제보 없음 | `report_count=0`, `is_conflicted=false`, `cause_summary=null`, `last_reported_at=null`. | 기존 혼잡도 표시를 내린다. 스팟 자체는 삭제하지 않는다. |
+| `PARTIAL` | 일부 신호의 분석 실패. 결과 필드 5개는 모두 `null`. | 마지막 정상 결과를 만료 전까지 유지하고 갱신 지연으로 표시한다. |
+| `FAILED` | 해당 스팟의 분석·결과 구성 실패. 결과 필드 5개는 모두 `null`. | 위와 같다. |
 
-`UNKNOWN`은 정상 처리 결과이며 기술적 실패가 아니다. 무관한 글이나 해석이 불확실한 댓글만 있으면 유효 제보가 없는 정상 결과가 될 수 있다. 일부 처리 결과를 최종 등급으로 오해하지 않도록 `PARTIAL`에는 후보 등급·요약을 전달하지 않는다.
+`UNKNOWN`은 정상 처리 결과이며 기술적 실패가 아니다. 무관한 글이나 해석이 불확실한 댓글만 있으면 제보가 없는 정상 결과가 될 수 있다. `PARTIAL`에는 후보 등급·요약을 담지 않는다.
 
-`report_count=1`이면 근거 부족으로 구분한다. 원인을 뒷받침할 근거가 없으면 `summary=null`이다. 최종 등급이 정해졌더라도 충돌이 있으면 원인을 확정적으로 표현하지 않도록 이 초안에서는 `summary=null`로 둔다. 원인 없이 충돌 안내 문구를 원인 필드에 넣지는 않는다.
+#### 표시 만료
 
-#### 최신 결과 적용과 표시 만료
+1. 정상 결과의 `last_reported_at`은 `computed_at - 20분 < last_reported_at <= computed_at`을 만족한다.
+2. Spring은 마지막 정상 결과의 `last_reported_at + 20분`에 도달하면 등급·요약 표시를 종료한다. AI 응답을 받지 못해도 종료한다.
+3. `PARTIAL`·`FAILED`·HTTP 오류로 기존 정상 결과나 만료 시각을 덮어쓰지 않는다. 새 `SUCCESS`를 받으면 정상 결과를 교체하고 갱신 지연 표시를 해제한다.
+4. 응답에 같은 스팟이 두 번 있으면 Spring은 그 응답 전체를 오류로 처리하고 기존 결과를 유지한다.
 
-1. Spring은 핀별로 마지막 수신 버전과 마지막 정상 결과를 구분해 저장한다. 더 큰 `result_version`만 적용한다. ID 문자열이나 도착 순서로 최신 여부를 판단하지 않는다.
-2. 동일 버전·동일 내용은 중복으로 확인하고 더 작은 버전은 적용하지 않은 채 확인한다. 동일 버전의 다른 내용은 `409`다. AI는 재시작·보관 정리 후에도 핀의 결과 버전을 이전 값보다 작게 다시 발급하지 않는다.
-3. 결과 배열에 같은 핀이 두 번 있거나 존재하지 않는 핀이 있으면 전체 요청을 `422`로 거절한다. 요청에 없는 핀은 변경하지 않는다.
-4. 정상 결과의 `last_reported_at`은 `computed_at - 20분 < last_reported_at <= computed_at`을 만족해야 한다. 이전 문맥이나 무관 댓글의 시각으로 갱신하지 않는다.
-5. Spring은 마지막 정상 결과의 `last_reported_at + 20분`에 도달하면 등급·요약 표시를 종료한다. AI의 비활성화 결과를 받지 못해도 종료한다. 이미 만료한 결과가 늦게 도착하면 표시하지 않는다.
-6. `PARTIAL`·`FAILED`·HTTP 오류·재전송으로 기존 정상 결과나 만료 시각을 덮어쓰지 않는다. 새 `SUCCESS`를 받으면 정상 결과를 교체하고 갱신 지연 상태를 해제한다.
-7. AI는 등급·요약·제보 시각·충돌·제보 수·처리 상태가 바뀌면 새 버전으로 전달한다. 계산 시각만 달라진 동일 결과를 매 주기 전달하지 않는다. 제보가 없어진 핀도 정상적인 근거 없음 결과로 전달한다.
+---
 
-별도의 `active`, `valid_until` 필드는 추가하지 않는다. 근거 없음은 상태 표로, 표시 만료는 기존 `last_reported_at + 20분` 규칙으로 판별한다. 이 만료 시각까지 결과가 변하지 않는다는 뜻은 아니다.
+### C. 문맥 재동기화
 
-#### 결과 저장 확인 — 200 OK
+AI는 글 묶음의 원문과 판정 결과를 **마지막 활동으로부터 24시간** 보관한다. 이 보관은 집계 유효 시간 20분과 별개다. 20분이 지난 게시글이라도 새 댓글이 달리면 그 댓글을 해석할 문맥으로 계속 사용한다.
 
-| 필드 | 의미 |
-| --- | --- |
-| `delivery_id` | 확인한 전달 ID를 그대로 반환한다. |
-| `status` | `ACKNOWLEDGED`. 모든 핀에 대해 상태를 저장했거나 중복·이전 버전임을 확인했다는 뜻이다. |
+보관 기간이 지났거나 서버가 재시작해 문맥이 없으면 해당 글 묶음의 `post_id`를 `resend_post_ids`에 담는다.
 
-Spring은 단순히 요청을 읽은 시점이 아니라 결과를 저장·확인한 뒤 응답한다. `PARTIAL`·`FAILED`도 최근 처리 상태를 저장했다면 확인할 수 있다. 이는 분석 성공을 뜻하지 않는다.
+1. 이번 주기에 그 댓글은 문맥 부족으로 불확실하게 판정한다. 가짜 원글 본문을 만들지 않는다.
+2. Spring은 다음 요청에 그 `post_id`의 게시글과 **현재 20분 창 안의 댓글 전체**를 `signals`에 담아 보낸다. 게시글 자체가 20분보다 오래됐어도 함께 보낸다.
+3. 이미 판정한 신호가 섞여 와도 된다. AI는 보관 중인 판정을 재사용하고 없는 것만 분석한다.
+4. Spring은 같은 `post_id`를 연속으로 두 번 넘게 재전송하지 않는다. 세 번째에도 요청이 오면 AI 문제로 보고 로그를 남긴다.
+5. `resend_post_ids`가 비어 있는 것이 정상 상태다. 재시작 직후 한두 주기에만 값이 채워진다.
 
-결과 전송에 실패하면 AI는 같은 `delivery_id`와 본문으로 재전송한다. 요청을 나누거나 핀 구성을 바꾸면 새로운 `delivery_id`를 사용하고 기존 핀의 `result_version`은 유지한다. 같은 전달 ID에 다른 본문을 사용하면 `409`다. 일부 저장 후 서버가 중단됐더라도 재전송된 핀별 버전을 확인해 안전하게 마무리할 수 있어야 한다.
+---
 
-### C. Spring·FE 표시와 오류 처리
+### D. 표시와 오류 처리
 
 #### 지도 표시
 
 | 상황 | 표시 기준 |
 | --- | --- |
-| 유효한 정상 등급 | 등급·원인 요약·마지막 제보 시각 표시. 충돌 및 제보 1건 여부를 구분 |
-| 유효 제보가 있는 `UNKNOWN` | 제보 충돌로 등급을 정하지 못한 상태 |
-| 정상 처리 결과 유효 제보 없음 | 혼잡도 표시 종료 |
-| `PARTIAL`·`FAILED`, 이전 정상 결과는 유효 | 기존 결과에 갱신 지연 표시 |
-| 실패 상태이며 이전 정상 근거가 없거나 만료 | 혼잡 등급 없이 확인 불가 표시 |
+| 유효한 정상 등급 | 등급·원인 요약·마지막 제보 시각 표시 |
+| 제보가 있는 `UNKNOWN` | 제보 충돌로 등급을 정하지 못한 상태 |
+| 제보 없는 정상 결과 | 혼잡도 표시 종료 |
+| `PARTIAL`·`FAILED`, 이전 정상 결과 유효 | 기존 결과에 갱신 지연 표시 |
+| 실패 상태이며 이전 근거가 없거나 만료 | 혼잡 등급 없이 확인 불가 표시 |
 
-Spring→FE API의 실제 표시 필드명은 해당 API에서 확정한다. 접수 성공만으로 새 정상 결과가 생겼거나 갱신 지연이 해제됐다고 판단하지 않는다.
+Spring→FE API의 실제 표시 필드명은 해당 API에서 확정한다.
 
-#### 실패 위치별 처리
+#### 시간 예산
 
-| 상황 | 처리 주체와 동작 |
-| --- | --- |
-| 신규 데이터 접수의 일시 오류·응답 유실 | Spring이 다음 60초 전달 주기에 같은 요청 또는 같은 항목 ID로 재전송 |
-| 접수 후 분석 실패 | AI가 다음 60초 처리 주기에 재시도. 접수 성공을 취소하거나 Spring에 원문 전체를 다시 요구하지 않음 |
-| 핀 결과 전송의 일시 오류·응답 유실 | AI가 저장된 결과를 재전송. 이를 위해 모델 분석을 다시 실행하지 않음 |
-| AI 장애로 결과 전달 자체가 없음 | Spring은 기존 정상 결과의 만료를 계속 검사 |
+AI는 요청당 **50초** 안에 응답한다. Spring의 응답 대기는 **55초**로 둔다. 50초 안에 끝내지 못한 스팟은 `PARTIAL` 또는 `FAILED`로 응답하며, 시간 초과를 이유로 응답 자체를 생략하지 않는다. 처리하지 못한 신호는 다음 주기에 Spring이 다시 보낸다.
 
 #### HTTP 상태
 
 | HTTP | 의미 |
 | --- | --- |
-| `202` | AI 접수 API에서 요청 전체의 저장·기접수 확인 |
-| `200` | Spring 결과 수신 API에서 요청 전체의 저장·버전 확인 |
-| `401` / `403` | 서버 간 인증·권한 오류. 연결 설정 수정 |
-| `409` | 동일 식별자·버전과 본문의 충돌. 원인 확인 후 수정 |
-| `413` | 합의한 HTTP 수신 상한 초과. 요청을 나누어 전달 |
-| `422` | 필드·ID·시각·상태별 값 등 계약 위반. 같은 잘못된 요청 반복 금지 |
-| `429` | API 수신 처리량 한도 초과. 다음 허용 시점에 재전송 |
-| `500` / `503` | 서버·저장소 일시 오류. 저장 여부가 불확실할 수 있으므로 같은 식별자로 재전송 |
+| `200` | 분석 요청 처리 완료. 스팟별 성공·실패는 `analysis_status`로 구분 |
+| `401` / `403` | 서버 간 인증·권한 오류 |
+| `413` | 합의한 수신 상한 초과. 요청을 나누어 전달 |
+| `422` | 필드·ID·시각 등 계약 위반. 같은 잘못된 요청을 반복하지 않는다 |
+| `429` | 처리량 한도 초과. 다음 허용 시점에 재전송 |
+| `500` / `503` | 서버 일시 오류. 다음 주기에 같은 신호를 다시 보낸다 |
 
-오류 본문은 `code`, `message` 두 문자열로 통일한다. 프록시 오류·시간 초과·연결 종료로 JSON이 없으면 HTTP 상태나 연결 예외로 판단한다. HTTP 오류가 없더라도 핀의 `PARTIAL`·`FAILED`는 별도 처리한다.
-
-접수 API의 대기 제한은 저장·확인까지 적용한다. 이전의 AI 분석 50초·Spring 대기 55초 설정은 승계하지 않는다. 응답 대기 종료는 서버 저장이나 이미 접수된 분석 작업을 취소하지 않는다.
-
-#### 연동 전 확정할 운영값
-
-- Spring의 `/congestion_results` 경로, 양쪽 서버 주소와 인증 방식.
-- 양쪽 API의 HTTP 바이트·항목 수 상한, 연결·응답 대기 시간.
-- 결과 전송 재시도 간격과 재전송 가능한 기간. AI의 기본 24시간 보관보다 긴 재전송을 허용한다면 중복 확인 기록을 함께 유지해야 한다.
-- 충돌 시 `summary=null` 처리와 제보 수·충돌의 FE 표현. 이 초안의 적용 표를 기준으로 팀과 확정한다.
-
-수치가 미정인 항목을 성능 보장으로 해석하지 않는다. 원문은 분석 성공 후 정리하더라도 약속한 재전송 기간의 접수 식별 정보는 보존해야 한다.
-
+오류 본문은 `code`, `message` 두 문자열로 통일한다. HTTP 오류가 없더라도 스팟의 `PARTIAL`·`FAILED`는 별도 처리한다.
 
 ---
 
+#### 연동 전 확정할 값
+
+- 스팟 매칭 기준. 게시글 좌표를 어느 반경으로 `congestion_spots`에 붙일지, `type=ROUTE`를 점 하나로 대표해도 되는지.
+- 양쪽 서버 주소와 인증 방식.
+- HTTP 바이트·항목 수 상한, 연결 대기 시간.
+- `author_key` 생성 규칙. 요청 단위 익명 별칭 사용을 권고한다.
+- 충돌 시 `cause_summary=null` 처리와 제보 수·충돌의 FE 표현.
+- 백엔드 `congestion_scores`에 `last_reported_at`, `is_conflicted`, `report_count` 컬럼 추가. 특히 `last_reported_at`이 없으면 만료 처리가 성립하지 않는다.
+- `author_key`는 이번 초안에서 이름을 유지한다. 익명 별칭 규칙을 정할 때 `author_alias`로 함께 정리한다.
+
+
+
+---
 
 
 ## 3. API 역할 및 연동 관계
@@ -345,15 +283,11 @@ Spring→FE API의 실제 표시 필드명은 해당 API에서 확정한다. 접
 
 
 
-### 3. 혼잡도 분석 (`/congestion_batch`, `/congestion_results`)
+### 3. 혼잡도 분석 (`/congestion-analyses`)
 
-- **Spring 역할:** 원본 저장, 핀 배정, 신규 글·댓글 전달, 결과 수신 API 제공, 최종 핀 결과 저장·표시·만료.
-- **AI 역할:** 신규 자료를 저장한 뒤 접수 확인, 이전 상태·요약을 활용한 분석, 핀별 결과·처리 상태 전달. 신규 글 없이 시간만 지나 결과가 달라지는 경우도 처리한다.
-- **연동 방향:** Spring → AI 접수 API, AI → Spring 결과 수신 API. 접수 요청과 결과 전달은 일대일로 대응하지 않는다.
-
-
----
-
+- **Spring 역할:** 원본 저장, 스팟 배정, 신규 글·댓글 전달, 최종 스팟 결과 저장·표시·만료, 재전송 요청 처리.
+- **AI 역할:** 보관 중인 문맥과 신규 신호로 분석, 스팟별 최종 결과 계산, 문맥이 없는 글 묶음의 재전송 요청.
+- **연동 방향:** Spring → AI 단방향. 결과는 같은 요청의 응답으로 돌아온다.
 
 
 ## 4. API 호출 및 응답 예시
@@ -418,35 +352,36 @@ Spring→FE API의 실제 표시 필드명은 해당 API에서 확정한다. 접
 
 
 
-### `/congestion_batch` — POST, Spring → AI
+### `/congestion-analyses` — POST, Spring → AI
 
-#### Request — 새 원글과 기존 원글의 새 댓글
+#### 요청 — 새 글과 기존 글의 새 댓글
 
-102번 핀의 게시글 101번은 새 글이다. 같은 핀의 게시글 100번은 이미 접수됐으며 이번에는 그 글의 새 댓글 201번만 보낸다. 게시글 100번의 본문은 반복하지 않는다.
+스팟 102의 게시글 101은 새 글이고, 같은 스팟의 게시글 100은 이미 전달돼 AI가 문맥을 보관 중이라 새 댓글 201만 보낸다.
 
 ```json
 {
   "request_id": "req-20260916-110000",
   "requested_at": "2026-09-16T11:00:00+09:00",
-  "pins": [
+  "spots": [
     {
-      "pin_id": 102,
-      "location_name": "강남역 11번 출구",
-      "posts": [
+      "spot_id": 102,
+      "spot_name": "강남역 11번 출구",
+      "signals": [
         {
+          "kind": "POST",
+          "signal_id": 101,
           "post_id": 101,
-          "author_key": "author-a",
+          "author_key": "a1",
           "created_at": "2026-09-16T10:59:10+09:00",
           "content": "공연이 끝나서 출구 앞에 사람이 몰렸어요."
-        }
-      ],
-      "comments": [
+        },
         {
-          "comment_id": 201,
+          "kind": "COMMENT",
+          "signal_id": 201,
           "post_id": 100,
-          "author_key": "author-b",
+          "author_key": "a2",
           "created_at": "2026-09-16T10:59:40+09:00",
-          "content": "지금도 공연 관람객이 많아서 줄 서서 움직여요."
+          "content": "지금도 관람객이 많아서 줄 서서 움직여요."
         }
       ]
     }
@@ -454,146 +389,73 @@ Spring→FE API의 실제 표시 필드명은 해당 API에서 확정한다. 접
 }
 ```
 
-댓글만 추가된 다음 요청에서는 `posts: []`로 보내고 `comments`에 새 댓글만 넣는다.
-
-#### Response — 접수 확인 (202)
+#### 응답 — 정상 결과
 
 ```json
 {
   "request_id": "req-20260916-110000",
-  "requested_at": "2026-09-16T11:00:00+09:00",
-  "status": "ACCEPTED"
-}
-```
-
-Spring은 이 요청의 자료가 접수됐다고 기록한다. 아직 핀의 혼잡도·요약을 갱신하지 않는다.
-
-### `/congestion_results` — POST, AI → Spring
-
-#### Request — 정상 결과 전달
-
-이 예시는 위의 새 제보 2건만 현재 집계에 사용되고 모두 HIGH로 판정된 경우다. 기존 게시글 100번은 문맥에 사용되더라도 집계 근거에는 포함되지 않는 상황을 가정한다.
-
-```json
-{
-  "delivery_id": "delivery-20260916-001",
-  "pins": [
+  "computed_at": "2026-09-16T11:00:12+09:00",
+  "spots": [
     {
-      "pin_id": 102,
-      "status": "SUCCESS",
-      "overall_level": "HIGH",
-      "summary": "공연 종료로 인파가 몰리고 있어요.",
+      "spot_id": 102,
+      "analysis_status": "SUCCESS",
+      "congestion_level": "HIGH",
+      "cause_summary": "공연 종료로 인파가 몰리고 있어요.",
       "last_reported_at": "2026-09-16T10:59:40+09:00",
-      "result_version": 12,
-      "computed_at": "2026-09-16T11:00:05+09:00",
       "is_conflicted": false,
       "report_count": 2
     }
-  ]
+  ],
+  "resend_post_ids": []
 }
 ```
 
-Spring은 핀 102의 저장된 버전보다 12가 크면 정상 결과를 교체한다. 이후 결과가 오지 않으면 11:19:40에 혼잡도 표시를 종료한다.
+Spring은 이 결과를 저장하고, 이후 결과가 오지 않으면 11:19:40에 표시를 종료한다.
 
-#### Response — 결과 저장 확인 (200)
-
-```json
-{
-  "delivery_id": "delivery-20260916-001",
-  "status": "ACKNOWLEDGED"
-}
-```
-
-#### Request — 일부 핀 처리 실패
-
-이후 분석에서 핀 102는 일부 항목 처리에 실패하고 핀 103은 결과를 만들지 못한 경우다. 이 요청도 Spring이 상태를 기록한 뒤 `200 + ACKNOWLEDGED`로 확인한다.
+#### 응답 — 문맥이 없어 재전송이 필요한 경우
 
 ```json
 {
-  "delivery_id": "delivery-20260916-002",
-  "pins": [
+  "request_id": "req-20260916-110100",
+  "computed_at": "2026-09-16T11:01:09+09:00",
+  "spots": [
     {
-      "pin_id": 102,
-      "status": "PARTIAL",
-      "overall_level": null,
-      "summary": null,
+      "spot_id": 103,
+      "analysis_status": "PARTIAL",
+      "congestion_level": null,
+      "cause_summary": null,
       "last_reported_at": null,
-      "result_version": 13,
-      "computed_at": "2026-09-16T11:01:10+09:00",
-      "is_conflicted": null,
-      "report_count": null
-    },
-    {
-      "pin_id": 103,
-      "status": "FAILED",
-      "overall_level": null,
-      "summary": null,
-      "last_reported_at": null,
-      "result_version": 3,
-      "computed_at": "2026-09-16T11:01:10+09:00",
       "is_conflicted": null,
       "report_count": null
     }
-  ]
+  ],
+  "resend_post_ids": [140, 141]
 }
 ```
 
-Spring은 102의 최근 수신 버전을 13으로 기록하되, 버전 12의 정상 결과는 11:19:40까지만 유지한다. 핀 103도 자신이 가진 마지막 정상 결과의 유효 시간을 따른다. 이후 AI가 성공 결과를 보내면 더 큰 버전으로 정상 결과를 교체한다.
+Spring은 다음 요청에 게시글 140·141과 그 글의 20분 창 안 댓글을 함께 싣는다.
 
-#### Request — 유효 제보가 있어도 등급 동률
-
-```json
-{
-  "delivery_id": "delivery-20260916-003",
-  "pins": [
-    {
-      "pin_id": 103,
-      "status": "SUCCESS",
-      "overall_level": "UNKNOWN",
-      "summary": null,
-      "last_reported_at": "2026-09-16T11:01:40+09:00",
-      "result_version": 4,
-      "computed_at": "2026-09-16T11:02:05+09:00",
-      "is_conflicted": true,
-      "report_count": 2
-    }
-  ]
-}
-```
-
-분석 실패가 아니라 제보 충돌로 등급을 정하지 못한 정상 결과다. 다음 예시의 근거 없음과 구분한다.
-
-#### Request — 유효 제보가 모두 만료
+#### 응답 — 제보가 모두 만료
 
 ```json
 {
-  "delivery_id": "delivery-20260916-004",
-  "pins": [
+  "request_id": "req-20260916-112100",
+  "computed_at": "2026-09-16T11:21:00+09:00",
+  "spots": [
     {
-      "pin_id": 102,
-      "status": "SUCCESS",
-      "overall_level": "UNKNOWN",
-      "summary": null,
+      "spot_id": 102,
+      "analysis_status": "SUCCESS",
+      "congestion_level": "UNKNOWN",
+      "cause_summary": null,
       "last_reported_at": null,
-      "result_version": 14,
-      "computed_at": "2026-09-16T11:21:00+09:00",
       "is_conflicted": false,
       "report_count": 0
     }
-  ]
+  ],
+  "resend_post_ids": []
 }
 ```
 
-Spring은 근거 없음 상태를 저장한다. 이 메시지가 늦어지더라도 기존 정상 결과의 만료 시각부터 혼잡도 표시를 내려야 한다.
-
-#### Error — 접수 요청의 식별자 충돌 (409)
-
-```json
-{
-  "code": "REQUEST_CONFLICT",
-  "message": "같은 request_id에 다른 요청 내용이 전달됐습니다."
-}
-```
 
 ### 혼잡도 연동 흐름
 
@@ -601,12 +463,14 @@ Spring은 근거 없음 상태를 저장한다. 이 메시지가 늦어지더라
 sequenceDiagram
     participant S as Spring
     participant A as AI 서버
-    S->>A: POST /congestion_batch (신규 글·댓글)
-    A-->>S: 202 ACCEPTED (저장 확인)
-    Note over A: 이전 상태와 신규 자료 분석
-    A->>S: POST /congestion_results (핀 결과·처리 상태)
-    S-->>A: 200 ACKNOWLEDGED (저장 확인)
-    Note over A: 새 접수 없이 시간 경과로 결과 변경 가능
-    A->>S: POST /congestion_results (변경·만료 결과)
-    S-->>A: 200 ACKNOWLEDGED
+    S->>A: POST /congestion-analyses (신규 신호)
+    Note over A: 보관 문맥 + 신규 신호 분석
+    A-->>S: 200 (스팟 결과, resend_post_ids=[])
+    Note over S: 결과 저장·지도 표시·만료 검사
+    S->>A: POST /congestion-analyses (신규 신호)
+    A-->>S: 200 (스팟 결과, resend_post_ids=[140])
+    S->>A: POST /congestion-analyses (140번 글 묶음 포함)
+    A-->>S: 200 (스팟 결과, resend_post_ids=[])
 ```
+
+---
