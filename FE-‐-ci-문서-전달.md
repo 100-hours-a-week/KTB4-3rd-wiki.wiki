@@ -22,3 +22,10 @@ Storybook 정적 빌드
 Chromatic
 - npx chromatic --project-token= 토큰
 - 토큰은 따로 전달드리겠습니당
+
+
+## 의존성 파일
+현재 프로젝트 레포에 있습니다
+
+아래 커맨드로 의존성 설치 가능합니다
+- pnpm install --frozen-lockfile
