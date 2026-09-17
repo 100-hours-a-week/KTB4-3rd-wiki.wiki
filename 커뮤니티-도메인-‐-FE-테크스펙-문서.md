@@ -1099,6 +1099,48 @@ export default function Layout({
   - backdrop/Escape 닫기
   - swipe 닫기
 
+### Text 컴포넌트
+ 공통 텍스트 컴포넌트입니다.
+`variant`로 저장된 Text Style을 선택하거나, 필요할 때 토큰 키를 개별 prop으로 지정할 수 있습니다. 임의의 px 값이나 폰트 이름은 사용하지 않습니다.
+
+
+#### 파일 위치
+
+- 컴포넌트: `src/shared/ui/text.tsx`
+- Typography 스타일: `src/shared/ui/text.module.css`
+- 토큰: `src/shared/styles/typography-tokens.css`
+- 폰트 선언: `src/shared/styles/font-faces.css`
+- Storybook: `src/shared/ui/text.stories.tsx`
+
+#### 기본 사용법
+
+```tsx
+import { Text } from '@/shared/ui/text';
+
+export function Example() {
+  return <Text variant="articleBody">본문 텍스트입니다.</Text>;
+}
+```
+
+#### Props
+
+| Prop | 허용 값 / 타입 | 기본값 | 설명 |
+| --- | --- | --- | --- |
+| `children` | `ReactNode` | 없음 | 표시할 텍스트 또는 React 노드입니다. 문자열, 숫자, 강조 태그, 링크, 아이콘 등을 전달할 수 있습니다. |
+| `as` | `ElementType` | `span` | 렌더링할 HTML 요소 또는 컴포넌트입니다. 예: `span`, `p`, `h1`, `h2`, `strong`, `a` |
+| `variant` | `screenTitle`<br>`articleBody`<br>`t1Regular` ~ `t14Regular`<br>`t1Bold` ~ `t14Bold` | `articleBody` | Text의 기본 Typography 스타일을 지정합니다. |
+| `className` | `string` | 없음 | 레이아웃, 여백, 너비 등 추가 스타일을 지정합니다. Typography 속성 변경에는 사용하지 않습니다. |
+| `fontSize` | `t1`, `t2`, `t3`, `t4`, `t5`, `t6`, `t7`, `t8`, `t9`, `t10`, `t11`, `t12`, `t13`, `t14` | `variant`의 값 | 폰트 크기를 개별 Typography 토큰으로 지정합니다. |
+| `lineHeight` | `t1`, `t2`, `t3`, `t4`, `t5`, `t6`, `t7`, `t8`, `t9`, `t10`, `t11`, `t12`, `t13`, `t14` | `fontSize`에 대응하는 값 | 줄 높이를 개별 Typography 토큰으로 지정합니다. |
+| `fontWeight` | `regular`<br>`medium`<br>`bold` | `variant`의 값 | 폰트 굵기를 지정합니다. |
+| `maxLines` | `number` | 없음 | 표시할 최대 줄 수입니다. 지정한 줄 수를 초과한 내용은 숨겨집니다. |
+| `align` | `left`<br>`center`<br>`right` | 브라우저 기본값 | 텍스트의 가로 정렬 방향을 지정합니다. |
+| `whiteSpace` | `normal`<br>`nowrap`<br>`pre`<br>`pre-wrap`<br>`pre-line`<br>`break-spaces` | `normal` | 공백, 개행, 자동 줄바꿈 처리 방식을 지정합니다. |
+| `userSelect` | `auto`<br>`none`<br>`text` | 브라우저 기본값 | 텍스트 선택 가능 여부를 지정합니다. |
+| `textDecorationLine` | `none`<br>`line-through`<br>`underline` | `none` | 텍스트 장식을 지정합니다. |
+| `color` | `fg.brand`<br>`fg.brandContrast`<br>`fg.critical`<br>`fg.criticalContrast`<br>`fg.disabled`<br>`fg.informative`<br>`fg.informativeContrast`<br>`fg.neutral`<br>`fg.neutralInverted`<br>`fg.neutralMuted`<br>`fg.neutralSubtle`<br>`fg.placeholder`<br>`fg.positive`<br>`fg.positiveContrast`<br>`fg.warning`<br>`fg.warningContrast` | 상속 | Foreground 색상 토큰을 지정합니다. |
+| `style` | `CSSProperties` | 없음 | 인라인 스타일을 지정합니다. 기본 Typography 토큰으로 표현할 수 없는 예외적인 스타일에만 사용합니다. |
+
 ### Logo : 서비스 로고
 - 역할
   - 서비스의 심볼 또는 워드마크를 일관된 크기와 비율로 표시한다.
