@@ -25,7 +25,8 @@ Chromatic
 
 
 ## 의존성 파일
-현재 프로젝트 레포에 있습니다
+현재 프로젝트 레포에 있습니다.
+패키지 매니저는 pnpm 사용
 
 아래 커맨드로 의존성 설치 가능합니다
 - pnpm install --frozen-lockfile
