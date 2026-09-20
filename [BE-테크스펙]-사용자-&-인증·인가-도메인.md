@@ -65,8 +65,9 @@
 
 #### 주요 테이블
 
-- `users`: 사용자 정보 (사용자 ID, 이름, 닉네임, 성별, 필수 약관 동의, 프로필 이미지 URL, 은행명, 계좌번호 등)
+- `users`: 사용자 정보 (사용자 ID, 이름, 닉네임, 성별, 프로필 이미지 URL, 은행명, 계좌번호 등)
 - `oauth_accounts`: 소셜 로그인 계정 정보 (소셜 로그인 계정 ID, 사용자 ID, OAuth 공급자, OAuth 계정 식별자, 연동 시각 등)
+- `user_agreements`: 사용자 약관 동의 정보 (사용자 ID, 약관 버전, 필수 약관 동의 시각, 계좌정보 제3자 제공 동의 여부·변경 시각, 마케팅 수신 동의 여부·변경 시각)
 - `ride_preferences`: 동승 선호도 정보 (사용자 ID, 대화 선호도, 흡연 여부, 음악 선호도, 반려동물 동반 선호도 등)
 - `owned_cars`: 자차 정보 (자차 ID, 소유주 ID, 차종, 차량번호)
 - `reports`: 사용자 또는 메시지 신고 정보 (신고자, 피신고자, 신고 메시지, 신고 사유, 상세 사유, 신고 시각)
@@ -79,7 +80,6 @@ CREATE TABLE users (
   name              VARCHAR(30)  NOT NULL,
   nickname          VARCHAR(30)  NOT NULL,
   gender            ENUM('MALE','FEMALE') NOT NULL,
-  terms_agreed      BOOLEAN      NOT NULL DEFAULT FALSE,
   profile_image_url VARCHAR(500) NULL,
   bank_name         VARCHAR(30)  NULL,
   account_no        VARBINARY(255) NULL,
@@ -100,6 +100,20 @@ CREATE TABLE oauth_accounts (
   PRIMARY KEY (id),
   UNIQUE KEY uk_oauth_provider_uid (provider, provider_user_id),
   CONSTRAINT fk_oauth_user FOREIGN KEY (user_id) REFERENCES users (id)
+);
+
+CREATE TABLE user_agreements (
+  id                             BIGINT      NOT NULL AUTO_INCREMENT,
+  user_id                        BIGINT      NOT NULL,
+  term_version                   INT         NOT NULL,
+  required_agreed_at             DATETIME(6) NOT NULL,
+  account_third_party_agreed     BOOLEAN     NOT NULL,
+  account_third_party_changed_at DATETIME(6) NOT NULL,
+  marketing_agreed               BOOLEAN     NOT NULL,
+  marketing_changed_at           DATETIME(6) NOT NULL,
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_agreements_user (user_id),
+  CONSTRAINT fk_agreements_user FOREIGN KEY (user_id) REFERENCES users (id)
 );
 
 CREATE TABLE ride_preferences (
@@ -137,6 +151,7 @@ CREATE TABLE owned_cars (
     - 카카오 로그인 콜백 API
     - 액세스 토큰 재발급 API
     - 로그아웃 API
+    - 이미지 업로드 URL 발급 API
     - 회원가입 API
     - 닉네임 중복확인 API
     - 내 정보 조회 API
@@ -317,6 +332,51 @@ CREATE TABLE owned_cars (
 
 <br>
 
+#### 이미지 업로드 URL 발급 API
+
+- **API 명세:**
+    - `POST /images/presigned-url`
+    - [API 문서](https://docs.google.com/spreadsheets/d/1WLFU62fWcBZwKfZSKxbjSNSo9kyhKXRecp1C25Pqkh4/edit?gid=224571766#gid=224571766)
+- **권한:**
+    - 회원가입 세션 보유자 (`Cookie: signup_token`) - `purpose=PROFILE`만 요청 가능
+    - 로그인한 사용자 `Authorization: Bearer {access_token}`
+- **구현 상세:**
+    - **클래스 배치**:
+
+
+        | **클래스** | **메서드** |
+        | --- | --- |
+        | `ImageUploadController` | `issuePresignedUrl(PresignedUrlRequest request)` |
+        | `ImageUploadService` | `issue(UploadScope scope, PresignedUrlCommand command)` |
+        | `ImagePurpose` | 용도별 정책(enum) - 키 prefix · 허용 타입 · 크기 상한 |
+        | `S3Presigner` | `presignPutObject(...)` |
+    - **요청 (Request Body)**: `purpose`, `content_type`, `content_length` 전부 필수
+    - **요청 DTO**: `PresignedUrlRequest`(record)
+
+
+        | **필드** | **검증** | **`reason`** |
+        | --- | --- | --- |
+        | `purpose` | `@NotNull` · 지원 용도(`PROFILE`) | `REQUIRED` · `INVALID_ENUM` |
+        | `content_type` | `@NotBlank` · `image/jpeg` · `image/png` · `image/webp` 중 하나 | `REQUIRED` · `INVALID_ENUM` |
+        | `content_length` | `@NotNull` · 1 이상 5,242,880(5MB) 이하 | `REQUIRED` · `OUT_OF_RANGE` |
+    - **처리 로직**:
+        1. 형식 검증 → 실패 시 `422 VALIDATION_ERROR`
+        2. 권한별 용도 확인
+            1. 회원가입 세션 보유자가 `PROFILE` 이외의 용도를 요청하면 `403 FORBIDDEN`
+        3. 키 생성 - `tmp/{purpose}/{scope}/{uuid}.{ext}`
+            1. 키는 서버가 만들며 클라이언트는 키를 고르지 못함
+            2. `scope`는 회원가입 세션이면 `s-{signup_token 해시 앞 16자}`, 로그인 사용자면 `u-{userId}`
+            3. `ext`는 `content_type`에서 서버가 결정
+        4. URL 서명 - `S3Presigner.presignPutObject(...)`
+            1. 만료 300초
+            2. `content_type` · `content_length`를 서명에 포함. 다른 타입 · 크기로 올리면 S3가 `403 SignatureDoesNotMatch`로 거부
+        5. 응답 - `200 + data: { upload_url, image_key, expires_in: 300 }`
+    - 서버는 파일을 받지 않으며, 프론트가 `upload_url`로 S3에 직접 `PUT`함
+    - `tmp/` 경로는 조회가 막혀 있어, 미리보기는 프론트가 선택한 로컬 파일로 띄움
+    - **임시 경로 정리**: `tmp/` prefix에 S3 lifecycle 만료 1일을 걸어 가입에 쓰이지 않은 이미지를 S3가 삭제함. 서버에 정리 스케줄러를 두지 않음
+
+<br>
+
 #### 회원가입 API
 
 - **API 명세:**
@@ -343,8 +403,11 @@ CREATE TABLE owned_cars (
         | `SignupSessionStore`  | `find(String token)`  · `delete(String token)` | - (Redis) |
         | `UserRepository` | `existsByNickname(String nickname)` · `save(User user)` | - |
         | `OAuthAccountRepository` | `save(OAuthAccount account)` | - |
+        | `ImagePromotionService` | `promote(String signupToken, String imageKey)` | - (S3) |
+        | `UserAgreementRepository` | `save(UserAgreement agreement)` | - |
+        | `UserAgreement` | `agree(Long userId, AgreementsCommand command, LocalDateTime now)` | - |
         | `User` | `register(...)` | - |
-    - **요청 (Request Body)**: `nickname`(필수), `terms_agreed`(필수), `profile_image_url`(선택), `bank_name` + `account_no`(선택, 둘 다 보내거나 둘 다 생략)
+    - **요청 (Request Body)**: `nickname`(필수), `agreements`(필수, 5개 키 전부), `profile_image_key`(선택), `bank_name` + `account_no`(선택, 둘 다 보내거나 둘 다 생략)
     - `name` · `gender`는 본문으로 받지 않고, 회원가입 세션에 담긴 카카오 프로필에서 꺼내 쓴다.
     - **요청 DTO**: `SignupRequest`(record). Bean Validation 어노테이션으로 형식 검증을 선언하며, 필드 선언 순서가 곧 `details[]` 순서이자 대표 `field` 결정 순서입니다.
 
@@ -352,8 +415,10 @@ CREATE TABLE owned_cars (
         | **필드** | **애노테이션** | **`reason`** |
         | --- | --- | --- |
         | `nickname` | `@NotBlank` · `@Size(min=2, max=12)`  · `@Pattern("^[가-힣A-Za-z0-9]+$")` | `REQUIRED` · `MAX_LENGTH` · `INVALID_FORMAT` |
-        | `terms_agreed` | `@AssertTrue` | `REQUIRED` (`BR-IAM-07`) |
-        | `profile_image_url` | `@Size(max=500)` · 허용 오리진 커스텀 제약 | `MAX_LENGTH` · `INVALID_FORMAT` |
+        | `agreements` | `@NotNull` · `@Valid` (`AgreementsRequest` record) | `REQUIRED` |
+        | `agreements.service` · `agreements.location` · `agreements.gender` | `@NotNull` · `@AssertTrue` | `REQUIRED` |
+        | `agreements.account_third_party` · `agreements.marketing` | `@NotNull` | `REQUIRED` |
+        | `profile_image_key` | `@Size(max=500)` | `MAX_LENGTH` |
         | `bank_name` | `@Pattern`(지원 은행 목록) | `INVALID_ENUM` |
         | `account_no` | `@Pattern("^\\d{10,14}$")` (`-` 제거 후) | `INVALID_FORMAT` |
         | `bank_name` , `account_no` | `@BankAccountPair` - 둘 다 있거나 둘 다 없어야 함 | `REQUIRED`, `field`는 `bank_name` |
@@ -364,22 +429,37 @@ CREATE TABLE owned_cars (
             1. `@Valid @RequestBody` 가 컨트롤러 진입 시점에 처리
             2. 실패하면  `MethodArgumentNotValidException`이 발생해 `VALIDATION_ERROR`  + `details[]` 로 응답
             - `nickname`: 2~12자 (공백 · 특수문자 · 이모지 불가)
-            - `terms_agreed`: `true` 필수
+            - `agreements`: 5개 키 전부 필수. `service` · `location` · `gender`는 `true` 필수
+            - `profile_image_key`: 최대 500자. 키의 소유 · 존재 여부는 계정 생성 단계에서 검증
             - `bank_name`: 지원 은행 목록 중 하나
             - `account_no`:  ‘-’ 제거 후 숫자 10~14자리로, 실계좌 여부는 검증하지 않음.
+
         3. 계정 생성
+
             1. 닉네임 중복 판단
 
                 `UserRepository.existsByNickname(nickname)` → `true` 면 `409 NICKNAME_DUPLICATE`
 
-            2. 사용자 저장
+            2. 프로필 이미지 확정 (요청에 있을 때만) - `ImagePromotionService.promote(...)`
+                1. 키가 `tmp/profile/s-{현재 signup_token 해시 앞 16자}/`로 시작하는지 확인 → 아니면 `422 VALIDATION_ERROR`. 다른 세션의 키나 남의 `profile/` 키를 막음
+                2. `HeadObject`로 존재 · 크기 · 타입 확인 → 없으면 `422 IMAGE_NOT_EXISTS`
+                3. `CopyObject`로 `profile/{uuid}.{ext}`에 복사. 실패하면 가입 전체를 실패시킴(`500`). `tmp/` 원본이 남아 있어 같은 요청으로 재시도 가능
 
-                `User.register(...)`  엔티티 생성 → `UserRepository.save(user)`
+            3. 사용자 저장
 
-            3. 카카오 계정 연결
+                `User.register(...)`  엔티티 생성(확정된 `profile/` 키 전달) → `UserRepository.save(user)`
+
+            4. 카카오 계정 연결
 
                 `OAuthAccountRepository.save(OAuthAccount.link(userId, session.provider(), session.providerUserId()))`
 
+            5. 약관 동의 저장
+
+                `UserAgreementRepository.save(UserAgreement.agree(userId, agreements, now))`
+                - `required_agreed_at` · `account_third_party_changed_at` · `marketing_changed_at` 모두 가입 시각
+                - `term_version`은 서버가 가진 현재 약관 버전
+                - 필수 3종은 개별 컬럼 없이 `required_agreed_at` 하나로 기록
+        
         4. 로그인 세션 발급
             1. 트랜잭션 밖에서 `AuthSessionService.issue(userId)` 호출
             2. Redis 쓰기이므로 DB 트랜잭션에 포함되지 않음
@@ -392,6 +472,7 @@ CREATE TABLE owned_cars (
     - **트랜잭션 관리**:
         - 토큰 발급 실패가 회원가입을 롤백시키면 안 되고(가입은 이미 사실)
         - 반대로 커밋 후 발급이 실패해도 사용자는 카카오 로그인을 다시 시도하면 기존 회원으로 복구됨.
+        - 닉네임 중복 판단과 프로필 이미지 확정(S3 호출)은 트랜잭션 밖에서 먼저 수행하고, 사용자 저장 · 카카오 계정 연결 · 약관 동의 저장만 `TransactionTemplate` 안에서 처리함.
 
 <br>
 
@@ -878,9 +959,11 @@ CREATE TABLE owned_cars (
     - `VALIDATION_ERROR`: 형식 검증 실패. 본문이면 `422`, 쿼리 · 경로면 `400`
     - `NICKNAME_DUPLICATE`: 닉네임 중복 (`409`)
     - `UNAUTHORIZED`: 자격 없음·만료 (`401`). 회원가입 중에는 회원가입 세션 만료를 뜻함.
+    - `FORBIDDEN`: 회원가입 세션으로 프로필 이외 용도의 이미지 업로드 URL을 요청함 (`403`)
     - `NOT_FOUND`: 남의 차량 등 존재를 모르는 리소스 (`404`)
     - `CAR_ALREADY_REGISTERED` : 이미 등록된 차량 (`409`)
     - `ACTIVE_HOST_EXISTS`: 진행 중인 동행의 방장이라 탈퇴 불가 (`409`)
+    - `DUPLICATE_REPORT`: 동일한 사용자 또는 메시지를 이미 신고함 (`409`)
     - `BANK_ACCOUNT_REQUIRED`: 정산 계좌 미등록 상태에서 택시팟 시작 시도 (`422`)
     - `RIDE_PREFERENCE_REQUIRED` · `CAR_REGISTRATION_REQUIRED`: 카풀 등록·요청 시 선호도·차량 미등록 (`422`)
-    - `DUPLICATE_REPORT`: 동일한 사용자 또는 메시지를 이미 신고함 (`409`)
+    - `IMAGE_NOT_EXISTS`: `profile_image_key`가 가리키는 이미지가 S3에 없음 (`422`)
