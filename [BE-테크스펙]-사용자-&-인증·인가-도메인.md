@@ -68,6 +68,9 @@
 - `users`: 사용자 정보 (사용자 ID, 이름, 닉네임, 성별, 프로필 이미지 URL, 은행명, 계좌번호 등)
 - `oauth_accounts`: 소셜 로그인 계정 정보 (소셜 로그인 계정 ID, 사용자 ID, OAuth 공급자, OAuth 계정 식별자, 연동 시각 등)
 - `user_agreements`: 사용자 약관 동의 정보 (사용자 ID, 약관 버전, 필수 약관 동의 시각, 계좌정보 제3자 제공 동의 여부·변경 시각, 마케팅 수신 동의 여부·변경 시각)
+- `sessions`: 로그인 세션 (세션 ID, 사용자 ID, 절대 만료 시각). 기기 하나의 로그인이 행 하나
+- `session_tokens`: 리프레시 토큰 회전 체인 (토큰 해시, 세션 ID, 대체된 시각). 회전할 때마다 행이 하나씩 쌓임
+- `signup_sessions`: 회원가입 세션 (토큰 해시, OAuth 공급자, OAuth 계정 식별자, 카카오 닉네임, 만료 시각)
 - `ride_preferences`: 동승 선호도 정보 (사용자 ID, 대화 선호도, 흡연 여부, 음악 선호도, 반려동물 동반 선호도 등)
 - `owned_cars`: 자차 정보 (자차 ID, 소유주 ID, 차종, 차량번호)
 - `reports`: 사용자 또는 메시지 신고 정보 (신고자, 피신고자, 신고 메시지, 신고 사유, 상세 사유, 신고 시각)
@@ -116,6 +119,35 @@ CREATE TABLE user_agreements (
   CONSTRAINT fk_agreements_user FOREIGN KEY (user_id) REFERENCES users (id)
 );
 
+CREATE TABLE sessions (
+  id                  BIGINT      NOT NULL AUTO_INCREMENT,
+  user_id             BIGINT      NOT NULL,
+  absolute_expires_at DATETIME(6) NOT NULL,
+  created_at          DATETIME(6) NOT NULL,
+  PRIMARY KEY (id),
+  KEY idx_sessions_expires (absolute_expires_at)
+);
+
+CREATE TABLE session_tokens (
+  token_hash    VARCHAR(64) NOT NULL,
+  session_id    BIGINT      NOT NULL,
+  superseded_at DATETIME(6) NULL,
+  created_at    DATETIME(6) NOT NULL,
+  PRIMARY KEY (token_hash),
+  FOREIGN KEY (session_id) REFERENCES sessions (id) ON DELETE CASCADE
+);
+
+CREATE TABLE signup_sessions (
+  token_hash       VARCHAR(64)   NOT NULL,
+  provider         ENUM('KAKAO') NOT NULL,
+  provider_user_id VARCHAR(64)   NOT NULL,
+  name             VARCHAR(30)   NOT NULL,
+  expires_at       DATETIME(6)   NOT NULL,
+  created_at       DATETIME(6)   NOT NULL,
+  PRIMARY KEY (token_hash),
+  KEY idx_signup_sessions_expires (expires_at)
+);
+
 CREATE TABLE ride_preferences (
   user_id           BIGINT NOT NULL,
   pref_conversation ENUM('QUIET','LIGHT','WELCOME') NOT NULL,
@@ -141,8 +173,7 @@ CREATE TABLE owned_cars (
 );
 ```
 
-> **확인 필요:** 원문에는 `reports` 테이블 DDL이 포함되어 있지 않습니다. 중복 신고 방지를 위한 Unique 제약과 조회 인덱스를 포함하여 DDL을 추가해야 합니다.
-
+<br />
 
 ### API 명세 (API Specifications)
 
@@ -219,10 +250,10 @@ CREATE TABLE owned_cars (
 
         | **클래스** | **메서드** |
         | --- | --- |
-        | `OAuthLoginController` | `callback(String provider, String code, String state, String oauthStateCookie)` |
+        | `OAuthLoginController` | `callback(String provider, String code, String state, String error, String oauthStateCookie)` |
         | `OAuthLoginService` | `handleCallback(OAuthProvider provider, CallbackParams params)` |
         | `KakaoOAuthClient` | `fetchProfile(String code)`  - 토큰 교환 + 프로필 조회 |
-        | `SignupSessionStore` | `create(OAuthUserProfile profile)` |
+        | `SignupSessionStore` | `create(String tokenHash, OAuthUserProfile profile, LocalDateTime expiresAt)` |
         | `AuthSessionService` | `issue(Long userId)` |
     - **요청 (Query)**: `code` (카카오 인가 코드) + `state`(진입 시 발급한 값)
     - **처리 로직:**
@@ -236,14 +267,15 @@ CREATE TABLE owned_cars (
             1. 서버 대 서버로 `POST kauth/oauth/token`(`client_secret` 포함) → `GET kapi/v2/user/me`
             2. 코드 무효 · 만료 → `?error=INVALID_OAUTH_CODE`
             장애 · 타임아웃 → `?error=OAUTH_UNAVAILABLE`
+            카카오가 닉네임을 주지 않음 → ?error=OAUTH_UNAVAILABLE 
             3. 카카오 액세스 토큰은 이 메서드 밖으로 나가지 않음
-        4. 회원 판정 - `OAuthAccountRepository.findByProviderAndProviderUserId(...)`
+        4. 회원 판정 - OAuthAccountRepository.findActiveUserId(provider, providerUserId). 탈퇴하지 않은 회원만 찾음.
             1. 행 없음(신규) → `SignupSessionStore.create(...)`
-            → `Set-Cookie: signup_token; Max-Age=900`
+            → `Set-Cookie: signup_token; Max-Age=900; Path=/users`
             → `302 ...?status=signup_required`
             이 시점에 `users` 행을 만들지 않음
             2. 행 있음 (기존) → `AuthSessionService.issue(userId)`
-            → `Set-Cookie: refresh_token; Max-Age=604800`
+            → `Set-Cookie: refresh_token; Max-Age=604800; Path=/auth`
             → `302 ...?status=ok`
         5. 응답
             1. 모든 응답이 `302`이며 본문이 없음. 실패도 JSON이 아니라 `error` 쿼리로 전달
@@ -268,6 +300,19 @@ CREATE TABLE owned_cars (
         | `AuthSessionService` | `reissue(String refreshToken)` |
     - **요청**: 본문 없음. 쿠키가 유일한 입력
     - **세션 저장 구조**:
+      - 세션은 한 번의 로그인에서 파생된 토큰 사슬로, 기기 하나가 세션 하나이며 회전해도 세션은 유지됨.
+      - v1은 MySQL에 저장하고 v2에서 Redis로 옮김. 토큰은 원문이 아니라 SHA-256 해시로 저장함.
+        
+        **[V1]**
+        | **테이블** | **주요 컬럼** | **정리** |
+        | --- | --- | --- |
+        | `sessions` | `id`, `user_id`, `absolute_expires_at`(로그인 후 7일, 회전해도 늘지 않음) | 만료 세션 청소 배치(예정) |
+        | `session_tokens` | `token_hash`(PK), `session_id`(FK, `ON DELETE CASCADE`), `superseded_at` | 세션 삭제 시 함께 삭제 |
+        - `superseded_at` 은 이 토큰이 회전으로 대체된 시각. 값이 없으면 현재 토큰
+        
+        <br />
+
+        **[V2]**
         - family는 한 번의 로그인에서 파생된 토큰 사슬로, 기기 하나가 family 하나이며 회전해도 family는 유지됨.
 
         | **키** | **값** | **TTL** |
@@ -277,6 +322,18 @@ CREATE TABLE owned_cars (
         | `rtfam:user:{userId}` | `familyId` Set | 최장 잔여 수명 |
     - **처리 로직**:
         1. 쿠키 존재 확인 → 없으면 `401 UNAUTHORIZED`
+
+        [V1]   
+        2. `session_tokens` 를 토큰 해시로 조회 → 없으면 `401 UNAUTHORIZED` + `Set-Cookie: refresh_token=; Max-Age=0`
+        3. 세션의 `absolute_expires_at` 확인 → 지났으면 세션 삭제 후 `401` + 쿠키 삭제
+        4. 재사용 판정 - 토큰에 `superseded_at` 이 있으면
+            1. `now - superseded_at <= 10초` → grace: **액세스 토큰만 발급하고 `Set-Cookie` 는 내려주지 않음**
+            2. `now - superseded_at >  10초` → 재사용 탐지. 세션 삭제 → `401` + 쿠키 삭제. 탐지 사실은 `userId` · `sessionId` · 시각을 로그에 남김.
+        5. 회전
+            1. 조건부 UPDATE로 옛 토큰에 `superseded_at = now` 표시 (`WHERE superseded_at IS NULL`). 영향 행이 0이면 다른 요청이 먼저 회전한 것이므로 4-1과 같이 처리
+            2. 새 토큰 생성 → 해시를 `session_tokens` 에 추가 (`session_id` 승계)
+        
+        [V2]  
         2. `rt:{token}` 조회 → 없으면 `401 UNAUTHORIZED` + `Set-Cookie: refresh_token=; Max-Age=0`
         3. `rtfam:{familyId}` 조회 → 없으면 `401`
         4. 재사용 판정 - `rt:{token}`에 `supersededBy`가 있으면
@@ -284,11 +341,12 @@ CREATE TABLE owned_cars (
             2. `now - rotatedAt >  10초` → 재사용 탐지. `rtfam:{familyId}` 삭제 → `401` + 쿠키 삭제. 탐지 사실은 `userId` · `familyId` · 시각을 로그에 남김.
         5. 회전
             1. 새 토큰 생성 → `rt:{new}` 저장 (`familyId` · `absoluteExpiresAt` 승계)
-            2. `rt:{old}.supersededBy = new`, `rotatedAt = now` 로 표시
+            2. `rt:{old}.supersededBy = new`, `rotatedAt = now` 로 표시  
+        
         6. 액세스 토큰 발급 - `sub = userId`, 수명 30분
         7. 응답 - `200 + data: { access_token, expires_in: 1800 }`
 
-            `Set-Cookie: refresh_token={new}; Max-Age={absoluteExpiresAt까지 남은 초}; Path=/; HttpOnly; Secure; SameSite=Lax`
+            `Set-Cookie: refresh_token={new}; Max-Age={absoluteExpiresAt까지 남은 초}; Path=/auth; HttpOnly; Secure; SameSite=Lax`
 
     - **RTR 채택**
         - **채택 근거**:
@@ -296,7 +354,7 @@ CREATE TABLE owned_cars (
             - 회전이 없으면 탈취자가 7일 내내 조용히 쓰는 동안 서버에도 사용자에게도 아무 신호가 생기지 않아, 유출을 감지할 수단이 구조적으로 존재하지 않는 상태가 됨
             - 회전이 있으면 정상 사용자의 다음 재발급에서 충돌이 드러남.
     - **grace window 10초를 두는 이유**
-        - 옛 토큰을 즉시 삭제하면 탭 두 개가 동시에 만료를 감지해 동시에 재발급을 시도할 때 늦은 쪽이 재사용으로 오판될 수 있음
+        - 10초 안에는 옛 토큰이 와도 액세스 토큰을 발급해 정상 사용자가 튕기지 않게 함. 리프레시 쿠키는 먼저 도착한 요청이 이미 갱신했으므로 다시 내려주지 않음.
         - 10초 안에는 옛 토큰이 와도 새 토큰을 그대로 재응답해 정상 사용자가 튕기지 않게 함.
     - **CSRF**: 쿠키만으로 인증하는 상태 변경 요청이지만, `refresh_token`이 `SameSite=Lax` 이상이라 cross-site `POST`에는 쿠키가 실리지 않으므로, 별도 CSRF 토큰을 두지 않음.
 
@@ -309,7 +367,7 @@ CREATE TABLE owned_cars (
     - [API 문서](https://docs.google.com/spreadsheets/d/1WLFU62fWcBZwKfZSKxbjSNSo9kyhKXRecp1C25Pqkh4/edit?gid=349701043#gid=349701043)
 - **권한:**
     - `Cookie: refresh_token`
-        - 폐기 대상은 family이고, family를 지목할 수 있는 것은 리프레시 토큰
+        - 폐기 대상은 세션이고, family를 지목할 수 있는 것은 리프레시 토큰
         - 액세스 토큰의 payload는 `sub`(userId)만이라 어느 기기의 세션인지 알 수 없음.
         - 액세스 토큰만으로는 "이 기기 로그아웃"을 표현할 수 없음.
 - **구현 상세:**
@@ -319,13 +377,22 @@ CREATE TABLE owned_cars (
         | **클래스** | **메서드** |
         | --- | --- |
         | `AuthTokenController` | `logout(String refreshToken)` |
-        | `AuthSessionService` | `revokeFamily(String refreshToken)` |
+        | `AuthSessionService` | `revokeSession(String refreshToken)` |
     - **처리 로직**:
+
+        **[v1]**
+        1. 쿠키의 토큰 해시로 `session_tokens` 를 조회해 `session_id` 를 얻는다
+        2. 세션 단위로 폐기 - `sessions` 행 삭제 (`session_tokens` 는 함께 삭제됨)
+            1. 제시된 토큰이 이미 회전으로 대체된 것이어도 폐기한다. `superseded_at` 을 검사하지 않음
+            2. 쿠키가 없거나 토큰이 이미 사라졌어도 예외를 던지지 않음
+
+        **[v2]**
         1. 쿠키의 `rt:{token}`에서 `familyId`를 읽는다
         2. family 단위로 폐기 - `rtfam:{familyId}` 삭제 + `rtfam:user:{userId}`에서 해당 `familyId` 제거
             1. 개별 `rt:{token}` 키는 지우지 않아도 됨. 재발급 3단계가 `rtfam`을 확인하므로,
             family가 사라지면 그 사슬의 모든 토큰이 함께 죽고 남은 키는 TTL이 정리
             2. 쿠키가 없거나 `rt:{token}`이 이미 사라졌어도 예외를 던지지 않음
+
         3. 응답 - `204 No Content` + `Set-Cookie: refresh_token=; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=Lax`
     - **멱등**: 몇 번을 불러도 `204`다. "로그인 상태가 아님"은 오류가 아니라 이미 달성된 목표이며, `401`을 주면 클라이언트가 로그아웃을 못 끝내는 상황 발생 가능
     - 이 세션만 폐기하고, 다른 기기 · 브라우저의 세션은 살아 있음
@@ -387,7 +454,7 @@ CREATE TABLE owned_cars (
     > **회원가입 세션 보유자란?**
     >
     > - 카카오 인증과 개인정보 이용 동의를 마쳤지만 추가 정보를 입력하지 않아 아직 서비스 계정이 없는 사용자
-    > - `GET /auth/kakao/callback`에서 신규 사용자로 판정되면 서버가 Redis에 15분 세션을 만들고 식별용 쿠키를 발급한다.
+    > - `GET /auth/kakao/callback`에서 신규 사용자로 판정되면 서버가 signup_sessions 테이블에 15분 세션을 만들고 (v2에서 Redis) 식별용 쿠키를 발급한다.
     > - 이 세션은 사용자가 카카오 회원번호의 소유자라는 사실을 증명한다.
     > - 이 자격으로 회원가입과 닉네임 중복 확인 API를 호출할 수 있다.
     > - 로그인 세션과는 별개의 개념이다.
@@ -398,14 +465,14 @@ CREATE TABLE owned_cars (
 
         | **클래스** | **메서드** | **트랜잭션** |
         | --- | --- | --- |
-        | `UserController` | `signUp(String signupToken, SignupRequest request)` | - |
-        | `UserService` | `register(String signupToken, SignupCommand command)` | **`TransactionTemplate`** |
-        | `SignupSessionStore`  | `find(String token)`  · `delete(String token)` | - (Redis) |
+        | `UserController` | `signUp(SignupSessionView signupSession, SignupRequest request)` | - |
+        | `UserService` | `register(SignupSessionView signupSession, SignupCommand command)` | **`TransactionTemplate`** |
+        | `SignupSessionStore`  | `find(String tokenHash) · delete(String tokenHash` |
         | `UserRepository` | `existsByNickname(String nickname)` · `save(User user)` | - |
         | `OAuthAccountRepository` | `save(OAuthAccount account)` | - |
         | `ImagePromotionService` | `promote(String signupToken, String imageKey)` | - (S3) |
         | `UserAgreementRepository` | `save(UserAgreement agreement)` | - |
-        | `UserAgreement` | `agree(Long userId, AgreementsCommand command, LocalDateTime now)` | - |
+        | `UserAgreement` | `agree(User user, AgreementsCommand command, LocalDateTime now)` | - |
         | `User` | `register(...)` | - |
     - **요청 (Request Body)**: `nickname`(필수), `agreements`(필수, 5개 키 전부), `profile_image_key`(선택), `bank_name` + `account_no`(선택, 둘 다 보내거나 둘 다 생략)
     - `name` · `gender`는 본문으로 받지 않고, 회원가입 세션에 담긴 카카오 프로필에서 꺼내 쓴다.
@@ -414,13 +481,14 @@ CREATE TABLE owned_cars (
 
         | **필드** | **애노테이션** | **`reason`** |
         | --- | --- | --- |
-        | `nickname` | `@NotBlank` · `@Size(min=2, max=12)`  · `@Pattern("^[가-힣A-Za-z0-9]+$")` | `REQUIRED` · `MAX_LENGTH` · `INVALID_FORMAT` |
+        | `nickname` | `@NotBlank` · `@Size(min=2, max=12)`  · `@Pattern("^[가-힣A-Za-z0-9]+$")` | `REQUIRED` · `LENGTH_OUT_OF_RANGE` · `INVALID_FORMAT` |
+        | `gender` | `@NotBlank · @Pattern("^(MALE|FEMALE)$")`  · `@Pattern("^[가-힣A-Za-z0-9]+$")` | `REQUIRED · INVALID_ENUM` |
         | `agreements` | `@NotNull` · `@Valid` (`AgreementsRequest` record) | `REQUIRED` |
         | `agreements.service` · `agreements.location` · `agreements.gender` | `@NotNull` · `@AssertTrue` | `REQUIRED` |
         | `agreements.account_third_party` · `agreements.marketing` | `@NotNull` | `REQUIRED` |
-        | `profile_image_key` | `@Size(max=500)` | `MAX_LENGTH` |
-        | `bank_name` | `@Pattern`(지원 은행 목록) | `INVALID_ENUM` |
-        | `account_no` | `@Pattern("^\\d{10,14}$")` (`-` 제거 후) | `INVALID_FORMAT` |
+        | `profile_image_key` | `@Size(max=500)` | `LENGTH_OUT_OF_RANGE` |
+        | `bank_name` | `@Pattern("^(kb|shinhan|woori|hana|nh|ibk|kakao|toss)$")` | `INVALID_ENUM` |
+        | `account_no` | `@Pattern("^\\d(?:-?\\d){9,13}$")`| `INVALID_FORMAT` |
         | `bank_name` , `account_no` | `@BankAccountPair` - 둘 다 있거나 둘 다 없어야 함 | `REQUIRED`, `field`는 `bank_name` |
     - **처리 로직**:
         1. 회원가입 세션 조회 - `SignupSessionStore.find(signupToken)`
@@ -429,9 +497,10 @@ CREATE TABLE owned_cars (
             1. `@Valid @RequestBody` 가 컨트롤러 진입 시점에 처리
             2. 실패하면  `MethodArgumentNotValidException`이 발생해 `VALIDATION_ERROR`  + `details[]` 로 응답
             - `nickname`: 2~12자 (공백 · 특수문자 · 이모지 불가)
+            - `gender`: MALE · FEMALE 중 하나
             - `agreements`: 5개 키 전부 필수. `service` · `location` · `gender`는 `true` 필수
             - `profile_image_key`: 최대 500자. 키의 소유 · 존재 여부는 계정 생성 단계에서 검증
-            - `bank_name`: 지원 은행 목록 중 하나
+            - `bank_name`: 은행 코드 8개 중 하나
             - `account_no`:  ‘-’ 제거 후 숫자 10~14자리로, 실계좌 여부는 검증하지 않음.
 
         3. 계정 생성
@@ -451,11 +520,11 @@ CREATE TABLE owned_cars (
 
             4. 카카오 계정 연결
 
-                `OAuthAccountRepository.save(OAuthAccount.link(userId, session.provider(), session.providerUserId()))`
+                `OAuthAccountRepository.save(OAuthAccount.link(user, session.provider(), session.providerUserId()))`
 
             5. 약관 동의 저장
 
-                `UserAgreementRepository.save(UserAgreement.agree(userId, agreements, now))`
+                `UserAgreementRepository.save(UserAgreement.agree(user, agreements, now))`
                 - `required_agreed_at` · `account_third_party_changed_at` · `marketing_changed_at` 모두 가입 시각
                 - `term_version`은 서버가 가진 현재 약관 버전
                 - 필수 3종은 개별 컬럼 없이 `required_agreed_at` 하나로 기록
@@ -496,7 +565,7 @@ CREATE TABLE owned_cars (
     - **요청 (Query)**: `nickname`(필수). DTO가 없으므로 컨트롤러 메서드 파라미터에 `@Size(min=2, max=12)` · `@Pattern` 직접 선언
     - **처리 로직**:
         1. 형식 검증 - Bean Validation
-            1. 실패하면 `HandlerMethodValidationException` → `400 VALIDATION_ERROR`
+            1. 실패하면 `HandlerMethodValidationException` → `422 VALIDATION_ERROR`
         2. 중복 조회 → `UserRepository.existsByNickname()`
         3. 응답
             1. `200 + data.available: true | false`
@@ -552,8 +621,8 @@ CREATE TABLE owned_cars (
 
         | **필드** | **애노테이션** | **`reason`** |
         | --- | --- | --- |
-        | `nickname` | `@Size(min=2, max=12)` ,  `@Pattern("^[가-힣A-Za-z0-9]+$")` | `MAX_LENGTH` · `INVALID_FORMAT` |
-        | `profile_image_url` | `@Size(max=500)`  | `MAX_LENGTH` · `INVALID_FORMAT` |
+        | `nickname` | `@Size(min=2, max=12)` ,  `@Pattern("^[가-힣A-Za-z0-9]+$")` | `LENGTH_OUT_OF_RANGE` · `INVALID_FORMAT` |
+        | `profile_image_url` | `@Size(max=500)`  | `LENGTH_OUT_OF_RANGE` · `INVALID_FORMAT` |
     - **처리 로직**:
         1. 형식 검증 - Bean Validation → 실패 시 `422`
         2. 사용자 조회 - `UserRepository.findById(userId)`
@@ -751,8 +820,8 @@ CREATE TABLE owned_cars (
 
         | **필드** | **애노테이션** | **`reason`** |
         | --- | --- | --- |
-        | `model` | `@NotBlank` · `@Size(max=50)` | `REQUIRED` · `MAX_LENGTH` |
-        | `number` | `@NotBlank` · `@Size(max=20)` · 차량번호 형식 제약 | `REQUIRED` · `MAX_LENGTH` · `INVALID_FORMAT` |
+        | `model` | `@NotBlank` · `@Size(max=50)` | `REQUIRED` · `LENGTH_OUT_OF_RANGE` |
+        | `number` | `@NotBlank` · `@Size(max=20)` · 차량번호 형식 제약 | `REQUIRED` · `LENGTH_OUT_OF_RANGE` · `INVALID_FORMAT` |
     - **처리 로직**:
         1. 본문 검증 → 실패 시 `422` 에러.
         2. 중복 등록 차단 `existsByUserId(userId)` → `true` 면 `409 CAR_ALREADY_REGISTERED`
@@ -888,7 +957,7 @@ CREATE TABLE owned_cars (
         | `reported_user_id` | `@NotNull` | `REQUIRED` |
         | `reported_message_id` | 선택 | - |
         | `reason` | `@NotNull` 및 Enum 바인딩 | `REQUIRED` · `INVALID_ENUM` |
-        | `reason_text` | `@Size(max=500)` | `MAX_LENGTH` |
+        | `reason_text` | `@Size(max=500)` | `LENGTH_OUT_OF_RANGE` |
         | `reason`, `reason_text` | `@ReasonTextRequired` — `reason='ETC'`이면 `reason_text` 필수 | `REQUIRED`, `field=reason_text` |
 
     - **처리 로직:**
@@ -927,7 +996,7 @@ CREATE TABLE owned_cars (
 
 - **Backend**: Java 25
 - **Database**: MySQL
-- **Cache / Session Store**: Redis (회원가입·로그인 세션 관리)
+- **Cache / Session Store**: v1은 MySQL(sessions · session_tokens · signup_sessions), v2에서 Redis (회원가입·로그인 세션 관리)
 - **Infrastructure**: AWS(EC2, RDS, S3, CloudFront 등)
 - **외부 연동**: 카카오 로그인 REST API
 
@@ -935,7 +1004,9 @@ CREATE TABLE owned_cars (
 
 ## 용어 정의 (Glossary)
 
-- 회원가입 세션 / `signup_token`: 카카오 인증은 끝났으나 가입은 미완료인 사용자의 임시 자격. 랜덤값을 httpOnly 쿠키로 들고, 서버(Redis)가 카카오 식별자 · 프로필을 15분 TTL로 보관. 가입 완료 시 폐기
+- 회원가입 세션 / `signup_token`: 카카오 인증은 끝났으나 가입은 미완료인 사용자의 임시 자격. 랜덤값을 httpOnly 쿠키로 들고 있음.
+  - v1: 서버(v1 MySQL)가 카카오 식별자 · 닉네임을 15분간 보관
+  - v2: 서버(Redis)가 카카오 식별자 · 프로필을 15분 TTL로 보관. 가입 완료 시 폐기
 - 지연 생성: `users` 행을 카카오 인증 시점이 아니라 추가 정보를 받은 `POST /users`에서 만드는 방식. NOT NULL 불변식을 유지함
 - 인가 코드: 카카오가 발급하는 1회용 교환권. 액세스 토큰이 아니며, `client_secret` 없이는 토큰으로 바꿀 수 없다.
 - soft delete: `users.withdrawn_at`에 시각을 기록하는 탈퇴. 행은 남고 개인정보(계좌 · 이미지 · 닉네임)만 파기 · 익명화.
@@ -952,14 +1023,14 @@ CREATE TABLE owned_cars (
     - 콜백에서 둘을 대조해 "이 콜백이 로그인을 시작한 그 브라우저의 것인가" 확인함.
     (로그인 CSRF 방어) `SameSite=Lax`
 - `redirect_uri`: 카카오가 인가 코드를 실어 브라우저를 되돌려 보낼 주소. 카카오 개발자 콘솔에 등록된 값만 허용되며, 우리는 백엔드 콜백 주소를 등록함.
-- same-site: 프론트와 백엔드가 같은 등록 가능 도메인 아래에 있는 상태. 쿠키 `SameSite=Strict`가 성립하는 전제
+- 쿠키는 전부 SameSite=Lax. same-site는 cross-site POST 에 쿠키가 실리지 않아 CSRF 토큰을 두지 않는 전제
 - 사용자 신고: `reported_message_id` 없이 특정 사용자를 신고하는 방식. 신고자와 피신고자 조합당 한 번만 허용
 - 메시지 신고: `reported_message_id`로 특정 사용자 메시지를 신고하는 방식. 본인 메시지와 시스템 메시지는 신고 대상에서 제외
 - 오류 코드:
     - `VALIDATION_ERROR`: 형식 검증 실패. 본문이면 `422`, 쿼리 · 경로면 `400`
     - `NICKNAME_DUPLICATE`: 닉네임 중복 (`409`)
     - `UNAUTHORIZED`: 자격 없음·만료 (`401`). 회원가입 중에는 회원가입 세션 만료를 뜻함.
-    - `FORBIDDEN`: 회원가입 세션으로 프로필 이외 용도의 이미지 업로드 URL을 요청함 (`403`)
+    - `FORBIDDEN`: 회원가입 세션으로 프로필 이외 용도의 이미지 업로드 URL을 요청함, 또는 회원의 액세스 토큰으로 POST /users 를 호출함 (`403`)
     - `NOT_FOUND`: 남의 차량 등 존재를 모르는 리소스 (`404`)
     - `CAR_ALREADY_REGISTERED` : 이미 등록된 차량 (`409`)
     - `ACTIVE_HOST_EXISTS`: 진행 중인 동행의 방장이라 탈퇴 불가 (`409`)
