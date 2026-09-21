@@ -159,10 +159,10 @@ Access Token 갱신과 함께 Refresh Token도 함게 갱신된다. (RTR 전략)
 
 | 상태 | `error.code` | 언제 | FE 대응 |
 |---|---|---|---|
-| `400` | `MALFORMED_REQUEST` | JSON 자체가 깨짐 | 요청 생성 코드 결함 |
+| `400` | `MALFORMED_REQUEST` | JSON 자체가 깨짐 / 파라미터 타입 불일치 | 요청 생성 코드 결함 |
 | `401` | `UNAUTHORIZED` | 토큰 없음 / 만료 / 서명 오류 / signup 세션 만료 | 재발급 1회 → 실패 시 로그인 화면 |
 | `403` | `FORBIDDEN` | 자격은 있으나 권한 부족 (예: `signup_token`으로 회원 API 호출) | **재발급하지 않는다.** 흐름이 잘못된 것이므로 적절한 화면으로 유도 |
-| `422` | `VALIDATION_ERROR` | 본문 값 검증 실패 | `details[]`로 필드별 표시 |
+| `422` | `VALIDATION_ERROR` | 값 검증 실패 (본문 · 쿼리 · 경로) | `details[]`로 필드별 표시 |
 
 ---
 
