@@ -1027,7 +1027,7 @@ CREATE TABLE owned_cars (
 - 사용자 신고: `reported_message_id` 없이 특정 사용자를 신고하는 방식. 신고자와 피신고자 조합당 한 번만 허용
 - 메시지 신고: `reported_message_id`로 특정 사용자 메시지를 신고하는 방식. 본인 메시지와 시스템 메시지는 신고 대상에서 제외
 - 오류 코드:
-    - `VALIDATION_ERROR`: 형식 검증 실패. 본문이면 `422`, 쿼리 · 경로면 `400`
+    - `VALIDATION_ERROR`: 값 검증 실패 (`422`). 본문 · 쿼리 · 경로 모두 같다. JSON 파싱 실패 · 파라미터 타입 불일치만 `400 MALFORMED_REQUEST`
     - `NICKNAME_DUPLICATE`: 닉네임 중복 (`409`)
     - `UNAUTHORIZED`: 자격 없음·만료 (`401`). 회원가입 중에는 회원가입 세션 만료를 뜻함.
     - `FORBIDDEN`: 회원가입 세션으로 프로필 이외 용도의 이미지 업로드 URL을 요청함, 또는 회원의 액세스 토큰으로 POST /users 를 호출함 (`403`)
