@@ -258,6 +258,7 @@ class ThreadAnalysis(BaseModel):
 - `level=UNKNOWN`은 관련은 있으나 단계를 정할 수 없다는 뜻이며 집계에서 제외한다. 모델 호출 실패와 구분한다.
 - 허용 값 밖의 문자열은 ④에서 걸러 스레드 실패로 처리한다. 값을 추측해 보정하지 않는다.
 - 문법 제약 디코딩으로 이 형식을 강제한다. 프롬프트 지시만으로는 형식 통과가 100%에 이르지 못했다(2단계 병목 1번).
+- `spot_name`은 1단계 요청 스키마에 없다. 내부 스레드 객체는 `spot_name: str | None = None`을 선택 필드로 가지며 MVP에서는 항상 `None`이다. 요청 계약에 없는 값을 다른 API나 DB에서 따로 조회하지 않는다. Spring과 협의해 정식 필드로 추가되면 채운다.
 
 #### 처리 흐름
 
@@ -265,10 +266,11 @@ class ThreadAnalysis(BaseModel):
 # features/congestion/service.py
 async def analyze(req: CongestionAnalysisRequest) -> CongestionAnalysisResponse:
     if not cache.has_state():
+        cache.enter_recovery_pending()
         return state_reset_response()          # 409 STATE_RESET, 복구 대기로 전환
 
     now = utcnow()
-    cache.evict_expired(now)
+    expired_spot_ids = cache.evict_expired(now)  # 이번 주기에 만료·삭제로 막 비워진 스팟 ID
 
     # ② post_id별 스레드 구성. 캐시에 없으면 신규 스레드로 처리
     threads = build_threads(req, cache)
@@ -280,20 +282,29 @@ async def analyze(req: CongestionAnalysisRequest) -> CongestionAnalysisResponse:
     )
     pending = {t.post_id: r for t, r in zip(todo, results) if r is not None}
 
-    # ⑤⑥⑦ 스팟별 집계·요약 — 결정적
-    spots = []
-    for spot in req.spots:
-        mine = [t for t in threads if t.spot_id == spot.spot_id]
-        failed = any(t in todo and pending.get(t.post_id) is None for t in mine)
+    # ⑤⑥⑦ 스팟별 집계·요약 — 결정적. 응답 대상 = 요청 스팟 ∪ 캐시에 남은 스팟 ∪ 이번에 만료된 스팟
+    target_spot_ids = {s.spot_id for s in req.spots} | cache.known_spot_ids() | expired_spot_ids
+    spots, spot_commits = [], {}
+    for spot_id in target_spot_ids:
+        mine = [t for t in threads if t.spot_id == spot_id]
+        failed = any(t in todo and t.post_id not in pending for t in mine)
         status = "FAILED" if failed else "SUCCESS"
-        spots.append(to_spot_result(spot, cache.analyses_for(spot.spot_id), pending, now, status))
+        if status == "SUCCESS":
+            spot_commits[spot_id] = {t.post_id: pending[t.post_id] for t in mine if t.post_id in pending}
+        spots.append(to_spot_result(spot_id, cache.analyses_for(spot_id), pending, now, status))
 
-    # 복구 요청은 전체가 성공해야 반영한다. 하나라도 FAILED면 커밋하지 않고 503
-    if req.is_recovery and any(s.analysis_status == "FAILED" for s in spots):
+    # 복구 대기 중에는 전체 스팟이 성공해야 반영한다. 하나라도 FAILED면 아무것도 반영하지 않고 503
+    if cache.is_recovery_pending() and any(s.analysis_status == "FAILED" for s in spots):
         return recovery_failed_response()      # 503, 복구 대기 유지
 
-    cache.apply(pending)
-    return CongestionAnalysisResponse(req.request_id, now, spots)
+    # 스팟 단위 원자성: 성공한 스팟만 반영한다. 같은 스팟 안에서 하나라도 실패하면 그 스팟은 통째로 보류
+    for spot_id, spot_pending in spot_commits.items():
+        cache.apply(spot_pending)
+
+    if cache.is_recovery_pending():
+        cache.state = "READY"
+
+    return CongestionAnalysisResponse(req.request_id, req.as_of, spots)
 
 
 async def analyze_thread(t):
@@ -304,7 +315,7 @@ async def analyze_thread(t):
             model="gpt-5.6-luna",
             reasoning="low",
             system=PROMPT,
-            user={"spot_name": t.spot_name, "content": t.content, "new": t.new_signals},
+            user={"spot_name": t.spot_name, "content": t.content, "new": t.new_signals},  # spot_name은 MVP에서 항상 None
             schema=ThreadAnalysis,              # 출력 JSON 형식 고정
         )
         return check_ids(raw, t.new_signals)    # 신규 신호 ID가 빠짐·중복 없이 한 번씩 있는지
@@ -313,6 +324,8 @@ async def analyze_thread(t):
 ```
 
 신규 신호가 없는 스레드는 `todo`에 들어가지 않으므로 모델을 호출하지 않는다. 그래도 `cache.analyses_for()`를 통해 집계에는 참여한다.
+
+복구 대기 상태 전이(유실 → `409 STATE_RESET` → 복구 대기 → 전체 성공 시 정상 처리)는 3단계 "분석 상태를 잃었을 때" 절을 따른다. 요청에 `is_recovery` 같은 필드는 없으므로 복구 여부는 `req`가 아니라 `cache`의 내부 상태로 판단한다.
 
 #### 프롬프트 핵심 규칙
 
