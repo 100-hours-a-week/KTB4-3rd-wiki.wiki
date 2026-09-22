@@ -355,7 +355,6 @@ CREATE TABLE owned_cars (
             - 회전이 있으면 정상 사용자의 다음 재발급에서 충돌이 드러남.
     - **grace window 10초를 두는 이유**
         - 10초 안에는 옛 토큰이 와도 액세스 토큰을 발급해 정상 사용자가 튕기지 않게 함. 리프레시 쿠키는 먼저 도착한 요청이 이미 갱신했으므로 다시 내려주지 않음.
-        - 10초 안에는 옛 토큰이 와도 새 토큰을 그대로 재응답해 정상 사용자가 튕기지 않게 함.
     - **CSRF**: 쿠키만으로 인증하는 상태 변경 요청이지만, `refresh_token`이 `SameSite=Lax` 이상이라 cross-site `POST`에는 쿠키가 실리지 않으므로, 별도 CSRF 토큰을 두지 않음.
 
 <br>
@@ -367,7 +366,7 @@ CREATE TABLE owned_cars (
     - [API 문서](https://docs.google.com/spreadsheets/d/1WLFU62fWcBZwKfZSKxbjSNSo9kyhKXRecp1C25Pqkh4/edit?gid=349701043#gid=349701043)
 - **권한:**
     - `Cookie: refresh_token`
-        - 폐기 대상은 세션이고, family를 지목할 수 있는 것은 리프레시 토큰
+        - 폐기 대상은 세션이고, 세션(family)를 지목할 수 있는 것은 리프레시 토큰
         - 액세스 토큰의 payload는 `sub`(userId)만이라 어느 기기의 세션인지 알 수 없음.
         - 액세스 토큰만으로는 "이 기기 로그아웃"을 표현할 수 없음.
 - **구현 상세:**
