@@ -355,7 +355,6 @@ CREATE TABLE owned_cars (
             - 회전이 있으면 정상 사용자의 다음 재발급에서 충돌이 드러남.
     - **grace window 10초를 두는 이유**
         - 10초 안에는 옛 토큰이 와도 액세스 토큰을 발급해 정상 사용자가 튕기지 않게 함. 리프레시 쿠키는 먼저 도착한 요청이 이미 갱신했으므로 다시 내려주지 않음.
-        - 10초 안에는 옛 토큰이 와도 새 토큰을 그대로 재응답해 정상 사용자가 튕기지 않게 함.
     - **CSRF**: 쿠키만으로 인증하는 상태 변경 요청이지만, `refresh_token`이 `SameSite=Lax` 이상이라 cross-site `POST`에는 쿠키가 실리지 않으므로, 별도 CSRF 토큰을 두지 않음.
 
 <br>
@@ -367,7 +366,7 @@ CREATE TABLE owned_cars (
     - [API 문서](https://docs.google.com/spreadsheets/d/1WLFU62fWcBZwKfZSKxbjSNSo9kyhKXRecp1C25Pqkh4/edit?gid=349701043#gid=349701043)
 - **권한:**
     - `Cookie: refresh_token`
-        - 폐기 대상은 세션이고, family를 지목할 수 있는 것은 리프레시 토큰
+        - 폐기 대상은 세션이고, 세션(family)를 지목할 수 있는 것은 리프레시 토큰
         - 액세스 토큰의 payload는 `sub`(userId)만이라 어느 기기의 세션인지 알 수 없음.
         - 액세스 토큰만으로는 "이 기기 로그아웃"을 표현할 수 없음.
 - **구현 상세:**
@@ -393,7 +392,7 @@ CREATE TABLE owned_cars (
             family가 사라지면 그 사슬의 모든 토큰이 함께 죽고 남은 키는 TTL이 정리
             2. 쿠키가 없거나 `rt:{token}`이 이미 사라졌어도 예외를 던지지 않음
 
-        3. 응답 - `204 No Content` + `Set-Cookie: refresh_token=; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=Lax`
+        3. 응답 - `204 No Content` + `Set-Cookie: refresh_token=; Max-Age=0; Path=/auth; HttpOnly; Secure; SameSite=Lax`
     - **멱등**: 몇 번을 불러도 `204`다. "로그인 상태가 아님"은 오류가 아니라 이미 달성된 목표이며, `401`을 주면 클라이언트가 로그아웃을 못 끝내는 상황 발생 가능
     - 이 세션만 폐기하고, 다른 기기 · 브라우저의 세션은 살아 있음
 
@@ -474,15 +473,15 @@ CREATE TABLE owned_cars (
         | `UserAgreementRepository` | `save(UserAgreement agreement)` | - |
         | `UserAgreement` | `agree(User user, AgreementsCommand command, LocalDateTime now)` | - |
         | `User` | `register(...)` | - |
-    - **요청 (Request Body)**: `nickname`(필수), `agreements`(필수, 5개 키 전부), `profile_image_key`(선택), `bank_name` + `account_no`(선택, 둘 다 보내거나 둘 다 생략)
-    - `name` · `gender`는 본문으로 받지 않고, 회원가입 세션에 담긴 카카오 프로필에서 꺼내 쓴다.
+    - **요청 (Request Body)**: `nickname`(필수), `gender`, `agreements`(필수, 5개 키 전부), `profile_image_key`(선택), `bank_name` + `account_no`(선택, 둘 다 보내거나 둘 다 생략)
+    - `name` 은 본문으로 받지 않고 회원가입 세션에 담긴 카카오 닉네임을 쓴다. gender 는 본문에서 필수로 받는다.
     - **요청 DTO**: `SignupRequest`(record). Bean Validation 어노테이션으로 형식 검증을 선언하며, 필드 선언 순서가 곧 `details[]` 순서이자 대표 `field` 결정 순서입니다.
 
 
         | **필드** | **애노테이션** | **`reason`** |
         | --- | --- | --- |
         | `nickname` | `@NotBlank` · `@Size(min=2, max=12)`  · `@Pattern("^[가-힣A-Za-z0-9]+$")` | `REQUIRED` · `LENGTH_OUT_OF_RANGE` · `INVALID_FORMAT` |
-        | `gender` | `@NotBlank · @Pattern("^(MALE|FEMALE)$")`  · `@Pattern("^[가-힣A-Za-z0-9]+$")` | `REQUIRED · INVALID_ENUM` |
+        | `gender` | `@NotBlank · @Pattern("^(MALE|FEMALE)$")` | `REQUIRED · INVALID_ENUM` |
         | `agreements` | `@NotNull` · `@Valid` (`AgreementsRequest` record) | `REQUIRED` |
         | `agreements.service` · `agreements.location` · `agreements.gender` | `@NotNull` · `@AssertTrue` | `REQUIRED` |
         | `agreements.account_third_party` · `agreements.marketing` | `@NotNull` | `REQUIRED` |
@@ -491,8 +490,10 @@ CREATE TABLE owned_cars (
         | `account_no` | `@Pattern("^\\d(?:-?\\d){9,13}$")`| `INVALID_FORMAT` |
         | `bank_name` , `account_no` | `@BankAccountPair` - 둘 다 있거나 둘 다 없어야 함 | `REQUIRED`, `field`는 `bank_name` |
     - **처리 로직**:
-        1. 회원가입 세션 조회 - `SignupSessionStore.find(signupToken)`
-            1. 결과가 비어 있으면 `UserService.register()` 가 `SIGNUP_SESSION_INVALID` 예외를 던지고 `GlobalExceptionHandler`가 `401 UNAUTHORIZED`로 변환
+        1. 회원가입 세션 인증 - 시큐리티 필터 (컨트롤러 진입 전)
+            1. `signup_token` 쿠키 값을 SHA-256으로 해시해 `SignupSessionStore.find(tokenHash)` 로 조회
+            2. 세션이 있고 만료 전이면 `SIGNUP` 권한을 부여. 쿠키 없음 · 미발급 · 만료면 권한이 없어 인가 단계에서 `401 UNAUTHORIZED`
+            3. 컨트롤러는 `@SignupPrincipal SignupSessionView` 로 세션(카카오 식별자 · 닉네임)을 받음. 서비스에서 다시 조회하지 않음
         2. 형식 검증 - Bean Validation
             1. `@Valid @RequestBody` 가 컨트롤러 진입 시점에 처리
             2. 실패하면  `MethodArgumentNotValidException`이 발생해 `VALIDATION_ERROR`  + `details[]` 로 응답
@@ -531,13 +532,14 @@ CREATE TABLE owned_cars (
         
         4. 로그인 세션 발급
             1. 트랜잭션 밖에서 `AuthSessionService.issue(userId)` 호출
-            2. Redis 쓰기이므로 DB 트랜잭션에 포함되지 않음
+            2-1. 계정 생성 트랜잭션과 분리된 별도 트랜잭션
+            2-2. Redis 쓰기이므로 DB 트랜잭션에 포함되지 않음 (v2)
         5. 회원가입 세션 정리
-            1. `SignupSessionStore.delete(signupToken)` → 실패해도 예외를 던지지 않고 로그만 남김(TTL이 결국 정리)
+            1. `SignupSessionStore.delete(tokenHash)` → 실패해도 예외를 던지지 않고 로그만 남김(만료 세션 청소 배치가 결국 정리)
         6. 응답
             1. `201 Created` + `Location: /users/{id}`
             2. `Set-Cookie: refresh_token` + `Set-Cookie: signup_token=; Max-Age=0`
-            3. `data: { access_token }`
+            3. `data: { user_id, access_token, profile_image_url, created_at }`
     - **트랜잭션 관리**:
         - 토큰 발급 실패가 회원가입을 롤백시키면 안 되고(가입은 이미 사실)
         - 반대로 커밋 후 발급이 실패해도 사용자는 카카오 로그인을 다시 시도하면 기존 회원으로 복구됨.
@@ -672,9 +674,10 @@ CREATE TABLE owned_cars (
             4. `User.withdraw()` 안에서 한 번에 파기를 수행해 "일부만 파기된 상태" 방지
             5. `oauth_accounts` 행 삭제
         4. 보유한 모든 세션 폐기
-            1. `AuthSessionService.revokeAll(userId)` - `rtfam:user:{userId}`가 가진 모든 family를 폐기
+            1-1. 해당 사용자의 sessions 행을 모두 삭제
+            1-2. `AuthSessionService.revokeAll(userId)` - `rtfam:user:{userId}`가 가진 모든 family를 폐기 (v2)
         5. 카카오 연결 끊기
-            1. `KakaoUnlinkClient.unlink(...)` - 비동기 + 재시도 큐
+            1. `KakaoUnlinkClient.unlink(...)` - 비동기 + 재시도 큐 
         6. 응답 - `204 No Content` + `Set-Cookie: refresh_token=; Max-Age=0`
         7. 사용자 조회 → 이미 `withdrawn_at`이 있으면 다시 `204` (멱등)
     - **삭제되지 않는 데이터**: 신고 · 평가 · 동행 이력, 게시글·댓글은 “탈퇴한 사용자”로 표시
