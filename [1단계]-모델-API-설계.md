@@ -105,6 +105,7 @@ class ReceiptResponse(BaseModel):
 ```python
 class CongestionResult(BaseModel):
     congestion_level: Literal["LOW", "MEDIUM", "HIGH", "UNKNOWN"] # 스팟의 최종 혼잡 단계
+    cause_code: Literal["ACCIDENT", "DELAY"] | None # 사고·지연 여부 (해당 없으면 null)
     cause_summary: Annotated[str, StringConstraints(min_length=1, max_length=40)] | None # 원인 요약 (없으면 null)
     report_count: int = Field(ge=0) # 집계에 반영한 작성자 수
     last_reported_at: AwareDatetime | None # 마지막 유효 제보 시각 (없으면 null)
@@ -200,6 +201,7 @@ AI는 스레드별 분석 결과를 보관한다. 변경되지 않은 스레드�
 | `spots[].analysis_status` | 스팟 단위 처리 결과. `SUCCESS` 또는 `FAILED`. |
 | `spots[].result` | 정상 결과 객체. 실패하면 `null`. |
 | `result.congestion_level` | 최종 혼잡 단계 `LOW`, `MEDIUM`, `HIGH`, `UNKNOWN`. |
+| `result.cause_code` | 원문에서 사고 또는 지연으로 판단되면 `ACCIDENT` 또는 `DELAY`. 그 외 원인이거나 근거가 없으면 `null`. |
 | `result.cause_summary` | 원문에 근거한 대표 원인 1개의 정형 문장. 공백·문장부호 포함 40자 이내. 원인 근거가 없거나 제보가 충돌하면 `null`. |
 | `result.report_count` | 집계에 반영한 서로 다른 작성자 수. 스팟 안에서 작성자별 최신 유효 단계 제보 한 건을 반영한다. |
 | `result.last_reported_at` | 집계에 사용한 단계 제보 중 가장 최근 최초 작성 시각. 유효 제보가 없으면 `null`. |
@@ -209,11 +211,13 @@ AI는 스레드별 분석 결과를 보관한다. 변경되지 않은 스레드�
 | 상태 | 필드 조건 | Spring 처리 |
 | --- | --- | --- |
 | `SUCCESS` + `LOW`/`MEDIUM`/`HIGH` | `result` 있음, `report_count >= 1`, `last_reported_at` 있음. | 정상 결과를 저장한다. |
-| `SUCCESS` + `UNKNOWN`, 제보 있음 | 최다 단계 동률. `report_count >= 2`, `last_reported_at` 있음, `cause_summary=null`. | 제보가 있지만 등급을 정하지 못한 상태로 저장한다. |
-| `SUCCESS` + `UNKNOWN`, 제보 없음 | `report_count=0`, `last_reported_at=null`, `cause_summary=null`. | 기존 혼잡도 표시를 내린다. 스팟 자체는 삭제하지 않는다. |
+| `SUCCESS` + `UNKNOWN`, 제보 있음 | 최다 단계 동률. `report_count >= 2`, `last_reported_at` 있음, `cause_code=null`, `cause_summary=null`. | 제보가 있지만 등급을 정하지 못한 상태로 저장한다. |
+| `SUCCESS` + `UNKNOWN`, 제보 없음 | `report_count=0`, `last_reported_at=null`, `cause_code=null`, `cause_summary=null`. | 기존 혼잡도 표시를 내린다. 스팟 자체는 삭제하지 않는다. |
 | `FAILED` | `result=null`. 스팟의 변경 적용 또는 결과 구성에 실패했다. | 해당 스팟에 보낸 변경 전체를 다음 주기에 현재 원문으로 다시 보낸다. |
 
 `UNKNOWN`은 정상 처리 결과이며 기술적 실패가 아니다. `PARTIAL`은 사용하지 않는다. 같은 스팟의 변경은 모두 성공한 경우에만 반영하고, 실패한 스팟은 변경 적용 전 상태를 유지한다. 다른 스팟은 성공할 수 있다. Spring은 `SUCCESS`인 스팟에 대해서만 해당 요청에 실은 변경을 처리 완료로 기록하며, 요청 이후 발생한 변경은 다음 주기에 보낸다.
+
+`cause_code`는 `cause_summary`가 없으면 항상 `null`이다. `cause_summary`가 있어도 원인이 사고·지연에 해당하지 않으면(혼잡·행사 등) `cause_code`는 `null`이며, 이 경우 `cause_summary`만으로 원인을 표시한다.
 
 #### 집계와 표시 만료
 
@@ -364,9 +368,11 @@ Spring→FE API의 실제 표시 필드명은 해당 API에서 확정한다.
 
 ### `/congestion-analyses` — POST, Spring → AI
 
-#### 요청 — 댓글이 추가된 스레드와 삭제된 스레드
+아래 첫 예시(정상 흐름)는 현재 운영 중인 스팟 수(6개) 전체를 기준으로 한 실제 응답 형태를 보여준다. 이후 개별 규칙을 설명하는 예시들은 해당 규칙과 관련된 스팟만 표시하지만, 실제 응답에는 다른 스팟의 결과도 함께 `spots` 배열에 담긴다.
 
-스팟 102의 게시글 100에 댓글 201이 추가되었다. 원글과 현재 20분 창의 댓글 전체를 보내고, 삭제된 게시글 90은 `deleted_post_ids`에 담는다. 변경 없는 다른 스레드는 보내지 않는다.
+#### 요청 — 일부 스팟만 변경된 정상 주기
+
+이번 주기에 변경이 발생한 스팟은 102, 105, 106 세 곳뿐이다. 스팟 102는 게시글 100에 댓글 201이 추가되고 삭제된 게시글 90이 있다. 스팟 105는 신규 게시글 520이 올라왔다. 스팟 106은 게시글 610의 분석이 실패하는 경우를 보여준다. 변경 없는 스팟(101, 103, 104)은 `spots`에 담지 않는다.
 
 ```json
 {
@@ -392,14 +398,40 @@ Spring→FE API의 실제 표시 필드명은 해당 API에서 확정한다.
         }
       ],
       "deleted_post_ids": [90]
+    },
+    {
+      "spot_id": 105,
+      "threads": [
+        {
+          "post_id": 520,
+          "author_key": "b1",
+          "created_at": "2026-09-22T10:58:10+09:00",
+          "content": "사고가 나서 통행이 지연되고 있어요.",
+          "comments": []
+        }
+      ],
+      "deleted_post_ids": []
+    },
+    {
+      "spot_id": 106,
+      "threads": [
+        {
+          "post_id": 610,
+          "author_key": "c1",
+          "created_at": "2026-09-22T10:59:00+09:00",
+          "content": "여기도 사람이 많아지는 중이에요.",
+          "comments": []
+        }
+      ],
+      "deleted_post_ids": []
     }
   ]
 }
 ```
 
-#### 응답 — 정상 결과
+#### 응답 — 6개 스팟의 결과
 
-다른 유효 제보가 없고 두 작성자의 제보가 모두 `HIGH`로 판정된 예시다.
+요청에 없던 101, 103, 104는 보관 중인 유효 제보를 시간 기준으로 재집계한 결과이며, 102·105·106은 이번 요청으로 재분석한 결과다. 105는 원문이 사고로 판정되어 `cause_code="ACCIDENT"`가 채워졌고, 102는 원인이 혼잡(행사)이라 `cause_summary`만 있고 `cause_code`는 `null`이다. 106은 분석에 실패한 예시다.
 
 ```json
 {
@@ -407,20 +439,70 @@ Spring→FE API의 실제 표시 필드명은 해당 API에서 확정한다.
   "as_of": "2026-09-22T11:00:00+09:00",
   "spots": [
     {
+      "spot_id": 101,
+      "analysis_status": "SUCCESS",
+      "result": {
+        "congestion_level": "LOW",
+        "cause_code": null,
+        "cause_summary": null,
+        "report_count": 1,
+        "last_reported_at": "2026-09-22T10:52:10+09:00"
+      }
+    },
+    {
       "spot_id": 102,
       "analysis_status": "SUCCESS",
       "result": {
         "congestion_level": "HIGH",
+        "cause_code": null,
         "cause_summary": "공연 종료로 인파가 몰리고 있어요.",
         "report_count": 2,
         "last_reported_at": "2026-09-22T10:59:40+09:00"
       }
+    },
+    {
+      "spot_id": 103,
+      "analysis_status": "SUCCESS",
+      "result": {
+        "congestion_level": "MEDIUM",
+        "cause_code": null,
+        "cause_summary": null,
+        "report_count": 1,
+        "last_reported_at": "2026-09-22T10:47:30+09:00"
+      }
+    },
+    {
+      "spot_id": 104,
+      "analysis_status": "SUCCESS",
+      "result": {
+        "congestion_level": "UNKNOWN",
+        "cause_code": null,
+        "cause_summary": null,
+        "report_count": 2,
+        "last_reported_at": "2026-09-22T10:55:00+09:00"
+      }
+    },
+    {
+      "spot_id": 105,
+      "analysis_status": "SUCCESS",
+      "result": {
+        "congestion_level": "HIGH",
+        "cause_code": "ACCIDENT",
+        "cause_summary": "사고로 통행이 지연되고 있어요.",
+        "report_count": 1,
+        "last_reported_at": "2026-09-22T10:58:10+09:00"
+      }
+    },
+    {
+      "spot_id": 106,
+      "analysis_status": "FAILED",
+      "result": null
     }
   ]
 }
 ```
 
-Spring은 이후 결과를 받지 못하더라도 11:19:40에 표시를 종료한다. 그 전에도 일부 제보가 만료되면 주기적 재집계 결과로 교체한다.
+Spring은 106에 보냈던 변경 전체를 다음 주기에 현재 원문으로 다시 보낸다. 나머지 스팟은 각자의 `last_reported_at + 20분`에 도달하면 표시를 종료하며, 그 전에도 일부 제보가 만료되면 주기적 재집계 결과로 교체된다.
 
 #### 요청 — 원글 수정과 댓글 삭제
 
@@ -498,6 +580,7 @@ Spring은 이후 결과를 받지 못하더라도 11:19:40에 표시를 종료�
       "analysis_status": "SUCCESS",
       "result": {
         "congestion_level": "UNKNOWN",
+        "cause_code": null,
         "cause_summary": null,
         "report_count": 0,
         "last_reported_at": null
@@ -558,6 +641,7 @@ Spring은 현재 분석 대상 전체를 같은 요청 스키마로 보낸다. �
       "analysis_status": "SUCCESS",
       "result": {
         "congestion_level": "LOW",
+        "cause_code": null,
         "cause_summary": null,
         "report_count": 1,
         "last_reported_at": "2026-09-22T11:29:00+09:00"
