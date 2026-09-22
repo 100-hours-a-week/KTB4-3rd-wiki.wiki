@@ -105,7 +105,7 @@ class ReceiptResponse(BaseModel):
 ```python
 class CongestionResult(BaseModel):
     congestion_level: Literal["LOW", "MEDIUM", "HIGH", "UNKNOWN"] # 스팟의 최종 혼잡 단계
-    cause_code: Literal["ACCIDENT", "DELAY"] | None # 사고·지연 여부 (해당 없으면 null)
+    cause_code: Literal["ACCIDENT", "DELAY", "QUEUE", "EVENT", "TRAFFIC"] | None # 대표 혼잡 원인 (없으면 null)
     cause_summary: Annotated[str, StringConstraints(min_length=1, max_length=40)] | None # 원인 요약 (없으면 null)
     report_count: int = Field(ge=0) # 집계에 반영한 작성자 수
     last_reported_at: AwareDatetime | None # 마지막 유효 제보 시각 (없으면 null)
@@ -205,7 +205,7 @@ AI는 신호별 판정 결과를 보관한다. 기존 신호의 판정은 재사
 | `spots[].analysis_status` | 스팟 단위 처리 결과. `SUCCESS` 또는 `FAILED`. |
 | `spots[].result` | 정상 결과 객체. 실패하면 `null`. |
 | `result.congestion_level` | 최종 혼잡 단계 `LOW`, `MEDIUM`, `HIGH`, `UNKNOWN`. |
-| `result.cause_code` | 원문에서 사고 또는 지연으로 판단되면 `ACCIDENT` 또는 `DELAY`. 그 외 원인이거나 근거가 없으면 `null`. |
+| `result.cause_code` | 원문에서 판정한 대표 혼잡 원인. `ACCIDENT`, `DELAY`, `QUEUE`, `EVENT`, `TRAFFIC` 중 하나이며 원인 근거가 없거나 충돌하면 `null`. |
 | `result.cause_summary` | 원문에 근거한 대표 원인 1개의 정형 문장. 공백·문장부호 포함 40자 이내. 원인 근거가 없거나 제보가 충돌하면 `null`. |
 | `result.report_count` | 집계에 반영한 서로 다른 작성자 수. 스팟 안에서 작성자별 최신 유효 단계 제보 한 건을 반영한다. |
 | `result.last_reported_at` | 집계에 사용한 단계 제보 중 가장 최근 최초 작성 시각. 유효 제보가 없으면 `null`. |
@@ -221,7 +221,7 @@ AI는 신호별 판정 결과를 보관한다. 기존 신호의 판정은 재사
 
 `UNKNOWN`은 정상 처리 결과이며 기술적 실패가 아니다. `PARTIAL`은 사용하지 않는다. 같은 스팟의 변경은 모두 성공한 경우에만 반영하고, 실패한 스팟은 변경 적용 전 상태를 유지한다. 다른 스팟은 성공할 수 있다. Spring은 `SUCCESS`인 스팟에 대해서만 해당 요청에 실은 변경을 처리 완료로 기록하며, 요청 이후 발생한 변경은 다음 주기에 보낸다.
 
-`cause_code`는 `cause_summary`가 없으면 항상 `null`이다. `cause_summary`가 있어도 원인이 사고·지연에 해당하지 않으면(혼잡·행사 등) `cause_code`는 `null`이며, 이 경우 `cause_summary`만으로 원인을 표시한다.
+`cause_code`는 대표 원인을 구조화한 값이며 Spring은 코드별 기본 문구나 UI 표현에 사용할 수 있다. `ACCIDENT`는 사고, `DELAY`는 대중교통·서비스 지연, `QUEUE`는 대기 행렬, `EVENT`는 공연·축제 등 행사, `TRAFFIC`은 도로 교통 정체를 뜻한다. 둘 이상의 원인이 충돌해 대표 원인을 정할 수 없으면 `null`이다. `cause_summary`는 원문의 구체적인 내용을 전달하기 위해 유지하며, 향후 요약 품질을 고도화할 수 있다. 원인 유형만 확정할 수 있으면 `cause_code`만 반환하고 `cause_summary=null`일 수 있으며, 원인 근거가 없으면 둘 다 `null`이다.
 
 #### 집계와 표시 만료
 
@@ -435,7 +435,7 @@ Spring→FE API의 실제 표시 필드명은 해당 API에서 확정한다.
 
 #### 응답 — 6개 스팟의 결과
 
-요청에 없던 101, 103, 104는 보관 중인 유효 제보를 시간 기준으로 재집계한 결과이며, 102·105·106은 이번 요청의 새 신호·삭제를 반영한 결과다. 105는 원문이 사고로 판정되어 `cause_code="ACCIDENT"`가 채워졌고, 102는 원인이 혼잡(행사)이라 `cause_summary`만 있고 `cause_code`는 `null`이다. 106은 새 신호 분석에 실패한 예시다.
+요청에 없던 101, 103, 104는 보관 중인 유효 제보를 시간 기준으로 재집계한 결과이며, 102·105·106은 이번 요청의 새 신호·삭제를 반영한 결과다. 105는 원문이 사고로 판정되어 `cause_code="ACCIDENT"`가 채워졌고, 102는 공연 종료로 인한 혼잡이므로 `cause_code="EVENT"`와 구체적인 `cause_summary`가 함께 채워졌다. 106은 새 신호 분석에 실패한 예시다.
 
 ```json
 {
@@ -458,7 +458,7 @@ Spring→FE API의 실제 표시 필드명은 해당 API에서 확정한다.
       "analysis_status": "SUCCESS",
       "result": {
         "congestion_level": "HIGH",
-        "cause_code": null,
+        "cause_code": "EVENT",
         "cause_summary": "공연 종료로 인파가 몰리고 있어요.",
         "report_count": 2,
         "last_reported_at": "2026-09-22T10:59:40+09:00"
@@ -548,7 +548,7 @@ Spring은 106에 보냈던 변경 전체를 다음 주기에 현재 원문으로
       "analysis_status": "SUCCESS",
       "result": {
         "congestion_level": "HIGH",
-        "cause_code": null,
+        "cause_code": "EVENT",
         "cause_summary": "공연 종료로 인파가 몰리고 있어요.",
         "report_count": 1,
         "last_reported_at": "2026-09-22T10:45:00+09:00"
