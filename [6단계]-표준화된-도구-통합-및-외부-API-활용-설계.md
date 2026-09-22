@@ -1,7 +1,5 @@
 # [6단계] 표준화된 도구 통합 및 외부 API 활용 설계
 
-> 전제 계약: [1단계] 모델 API 설계 (2026-09-16, `/congestion-analyses` 동기 응답)
-
 ## 혼잡도
 
 - LLM API는 OpenAI API를 채택함.
