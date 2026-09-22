@@ -435,7 +435,7 @@ Spring→FE API의 실제 표시 필드명은 해당 API에서 확정한다.
 
 #### 응답 — 6개 스팟의 결과
 
-요청에 없던 101, 103, 104는 보관 중인 유효 제보를 시간 기준으로 재집계한 결과이며, 102·105·106은 이번 요청의 새 신호·삭제를 반영한 결과다. 105는 원문이 사고로 판정되어 `cause_code="ACCIDENT"`가 채워졌고, 102는 공연 종료로 인한 혼잡이므로 `cause_code="EVENT"`와 구체적인 `cause_summary`가 함께 채워졌다. 106은 새 신호 분석에 실패한 예시다.
+요청에 없던 101, 103, 104는 보관 중인 유효 제보를 시간 기준으로 재집계한 결과이며, 102·105·106은 이번 요청의 새 신호·삭제를 반영한 결과다. 105는 원문이 사고로 판정되어 `cause_code="ACCIDENT"`가 채워졌고, 102는 행사로 인한 혼잡이므로 `cause_code="EVENT"`와 구체적인 `cause_summary`가 함께 채워졌다. 106은 새 신호 분석에 실패한 예시다.
 
 ```json
 {
@@ -459,7 +459,7 @@ Spring→FE API의 실제 표시 필드명은 해당 API에서 확정한다.
       "result": {
         "congestion_level": "HIGH",
         "cause_code": "EVENT",
-        "cause_summary": "공연 종료로 인파가 몰리고 있어요.",
+        "cause_summary": "행사로 인해 인파가 몰리고 있어요.",
         "report_count": 2,
         "last_reported_at": "2026-09-22T10:59:40+09:00"
       }
@@ -549,7 +549,7 @@ Spring은 106에 보냈던 변경 전체를 다음 주기에 현재 원문으로
       "result": {
         "congestion_level": "HIGH",
         "cause_code": "EVENT",
-        "cause_summary": "공연 종료로 인파가 몰리고 있어요.",
+        "cause_summary": "행사로 인해 인파가 몰리고 있어요.",
         "report_count": 1,
         "last_reported_at": "2026-09-22T10:45:00+09:00"
       }
