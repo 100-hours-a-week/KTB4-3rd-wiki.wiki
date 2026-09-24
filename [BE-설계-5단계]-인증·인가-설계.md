@@ -15,16 +15,16 @@
 **규칙**
 
 1. 일반 API는 `Authorization: Bearer` 헤더를 붙인다.
-2. `/auth/**`, `/users`(회원가입) 호출은 `credentials: 'include'` 포함해야 한다.
+2. `/api/auth/**`, `/api/users`(회원가입) 호출은 `credentials: 'include'` 포함해야 한다.
 
 ```js
 // 일반 API
-fetch(`${API}/users/me`, {
+fetch(`/api/users/me`, {
   headers: { Authorization: `Bearer ${accessToken}` },
 });
 
 // 쿠키를 쓰는 API (재발급·로그아웃·회원가입)
-fetch(`${API}/auth/tokens`, { method: 'POST', credentials: 'include' });
+fetch(`/api/auth/tokens`, { method: 'POST', credentials: 'include' });
 ```
 
 ---
@@ -40,11 +40,11 @@ sequenceDiagram
     participant BE as 백엔드
     participant KA as 카카오
 
-    FE->>BE: GET /auth/kakao/login (location.href 전체 이동)
+    FE->>BE: GET /api/auth/kakao/login (location.href 전체 이동)
     BE-->>FE: 302 → 카카오 인증 화면 + Set-Cookie oauth_state
     FE->>KA: 카카오 로그인 · 동의
-    KA-->>FE: 302 → /auth/kakao/callback?code&state
-    FE->>BE: GET /auth/kakao/callback?code&state (oauth_state 쿠키 자동 첨부)
+    KA-->>FE: 302 → /api/auth/kakao/callback?code&state
+    FE->>BE: GET /api/auth/kakao/callback?code&state (oauth_state 쿠키 자동 첨부)
     BE->>BE: state 검증
     BE->>KA: 인가 코드 → 토큰 교환 → 프로필 조회
     KA-->>BE: 프로필
@@ -65,7 +65,7 @@ FE가 관여하는 지점은 1번(시작)과 9~11번(복귀)이며, 그 사이�
 
 | | 경로 | 누가 받나 |
 |---|---|---|
-| BE 콜백 API | `GET /auth/kakao/callback?code&state` | 백엔드. 카카오가 인가 코드를 보내는 곳. FE는 관여하지 않는다 |
+| BE 콜백 API | `GET /api/auth/kakao/callback?code&state` | 백엔드. 카카오가 인가 코드를 보내는 곳. FE는 관여하지 않는다 |
 | FE 콜백 페이지 | `${FRONT_URL}/{FE_CALLBACK}?status=...` | 프론트. 처리가 끝난 사용자가 돌아오는 화면 |
 
 `{FE_CALLBACK}`은 **FE가 정하는 경로**(예: `/login/callback`)
@@ -139,9 +139,9 @@ Access Token 갱신과 함께 Refresh Token도 함게 갱신된다. (RTR 전략)
 
 | API | signup_token | access_token |
 |---|:---:|:---:|
-| `POST /users` (회원가입) | O | X |
-| `GET /users/nickname-availability` (닉네임 중복확인) | O | O |
-| 그 외 모든 `/users/**` | **X (403)** | O |
+| `POST /api/users` (회원가입) | O | X |
+| `GET /api/users/nickname-availability` (닉네임 중복확인) | O | O |
+| 그 외 모든 `/api/users/**` | **X (403)** | O |
 
 - 두 요청 모두 `credentials: 'include'` 필요
 - **15분이 지나면 `401`**. 가입 폼을 오래 붙잡고 있으면 제출이 실패할 수 있으므로, 401을 받으면 "인증이 만료되었어요. 카카오 로그인부터 다시 해주세요"로 안내하고, `/auth/kakao/login`으로 보낸다. 
