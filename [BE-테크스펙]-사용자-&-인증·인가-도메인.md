@@ -222,12 +222,12 @@ CREATE TABLE owned_cars (
         | `OAuthLoginController` | `startLogin(String provider)` |
         | `OAuthLoginService` | `buildAuthorizeRedirect(OAuthProvider provider)` |
         | `KakaoOAuthClient` | `buildAuthorizeUri(String state)` |
-    - **요청**: 없음. 경로는 `/auth/{provider}/login`으로 매핑하며, 파싱 실패 시 `404`
+    - **요청**: 없음. 경로는 `/api/auth/{provider}/login`으로 매핑하며, 파싱 실패 시 `404`
     - **처리 로직**:
         1. `state` 생성
             1. CSPRNG로 32바이트 난수 → base64url
         2. `state` 쿠키 발급
-            1. `Set-Cookie: oauth_state=...; Max-Age=300; HttpOnly; Secure; SameSite=Lax; Path=/auth`
+            1. `Set-Cookie: oauth_state=...; Max-Age=300; HttpOnly; Secure; SameSite=Lax; Path=/api/auth`
             2. `SameSite=Lax`인 이유 - 카카오에서 콜백으로 돌아오는 요청은 다른 사이트에서 오는 top-level GET 내비게이션이라 `Strict`면 쿠키가 실리지 않아 검증이 항상 실패함
         3. 리다이렉트
             1. `302 Location: https://kauth.kakao.com/oauth/authorize?client_id={REST_API_KEY}&redirect_uri={백엔드 콜백}&response_type=code&state={생성값}`
@@ -275,7 +275,7 @@ CREATE TABLE owned_cars (
             → `302 ...?status=signup_required`
             이 시점에 `users` 행을 만들지 않음
             2. 행 있음 (기존) → `AuthSessionService.issue(userId)`
-            → `Set-Cookie: refresh_token; Max-Age=604800; Path=/auth`
+            → `Set-Cookie: refresh_token; Max-Age=604800; Path=/api/auth`
             → `302 ...?status=ok`
         5. 응답
             1. 모든 응답이 `302`이며 본문이 없음. 실패도 JSON이 아니라 `error` 쿼리로 전달
@@ -346,7 +346,7 @@ CREATE TABLE owned_cars (
         6. 액세스 토큰 발급 - `sub = userId`, 수명 30분
         7. 응답 - `200 + data: { access_token, expires_in: 1800 }`
 
-            `Set-Cookie: refresh_token={new}; Max-Age={absoluteExpiresAt까지 남은 초}; Path=/auth; HttpOnly; Secure; SameSite=Lax`
+            `Set-Cookie: refresh_token={new}; Max-Age={absoluteExpiresAt까지 남은 초}; Path=/api/auth; HttpOnly; Secure; SameSite=Lax`
 
     - **RTR 채택**
         - **채택 근거**:
@@ -392,7 +392,7 @@ CREATE TABLE owned_cars (
             family가 사라지면 그 사슬의 모든 토큰이 함께 죽고 남은 키는 TTL이 정리
             2. 쿠키가 없거나 `rt:{token}`이 이미 사라졌어도 예외를 던지지 않음
 
-        3. 응답 - `204 No Content` + `Set-Cookie: refresh_token=; Max-Age=0; Path=/auth; HttpOnly; Secure; SameSite=Lax`
+        3. 응답 - `204 No Content` + `Set-Cookie: refresh_token=; Max-Age=0; Path=/api/auth; HttpOnly; Secure; SameSite=Lax`
     - **멱등**: 몇 번을 불러도 `204`다. "로그인 상태가 아님"은 오류가 아니라 이미 달성된 목표이며, `401`을 주면 클라이언트가 로그아웃을 못 끝내는 상황 발생 가능
     - 이 세션만 폐기하고, 다른 기기 · 브라우저의 세션은 살아 있음
 
@@ -537,7 +537,7 @@ CREATE TABLE owned_cars (
         5. 회원가입 세션 정리
             1. `SignupSessionStore.delete(tokenHash)` → 실패해도 예외를 던지지 않고 로그만 남김(만료 세션 청소 배치가 결국 정리)
         6. 응답
-            1. `201 Created` + `Location: /users/{id}`
+            1. `201 Created` + `Location: /api/users/{id}`
             2. `Set-Cookie: refresh_token` + `Set-Cookie: signup_token=; Max-Age=0`
             3. `data: { user_id, access_token, profile_image_url, created_at }`
     - **트랜잭션 관리**:
@@ -830,7 +830,7 @@ CREATE TABLE owned_cars (
         2. 중복 등록 차단 `existsByUserId(userId)` → `true` 면 `409 CAR_ALREADY_REGISTERED`
         3. 차량 정보 생성·반환
 
-            `201 Created` + `Location: /users/me/cars/{id}` + `data: {id, created_at}`.
+            `201 Created` + `Location: /api/users/me/cars/{id}` + `data: {id, created_at}`.
 
     - 자차(`OWNED_CAR`) 카풀 등록의 선행 조건. 차량 정보를 등록하지 않으면 카풀 등록 거부.
     - 차량 등록은 선택 사항 - 카풀 서비스 미이용·카풀 미등록 사용자는 끝까지 등록하지 않아도 됨.
