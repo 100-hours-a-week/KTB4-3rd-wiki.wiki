@@ -365,23 +365,25 @@ UPDATE companions SET status = 'IN_PROGRESS'
 
 #### ② ETA 폴백
 
-- **`eta_at` 채우는 시점**: `→ IN_PROGRESS` 상태 변경 커밋 후 비동기. 운행당 1회
+- **`eta_at` 채우는 시점**: `→ IN_PROGRESS` 상태 변경 때 기본값, 커밋 후 비동기로 한 번 덮어쓰기. 운행당 1회  
 
-  `POST` `https://apis-navi.kakaomobility.com/v1/directions`
+  `GET` `https://apis-navi.kakaomobility.com/v1/directions`
   Authorization: KakaoAK {REST_API_KEY}
 
-  - 성공 → eta_at = NOW(6) + duration
-  - 실패 → eta_at = NOW(6) + 60분 (상한 폴백)
+  - 상태 변경 트랜잭션 → eta_at = 운행 시작 시각 + 60분 (기본값)
+  - 커밋 후 길찾기 성공 → eta_at = 운행 시작 시각 + duration
+  - 길찾기 실패 → 기본값 유지
 
-  1. 운행 상태 변경 트랜잭션에서는 eta_at을 채우지 않습니다.
-  2. 호출이 실패해도 상한 폴백으로 값을 채웁니다.
+  1. 운행 상태 변경 트랜잭션에서 기본값을 먼저 채웁니다. 비동기 작업이 실패하거나 서버가 재시작돼도 eta_at이 비지 않습니다.
+  2. 기준은 길찾기 응답 시각이 아니라 운행 시작 시각입니다.
 
 - **클래스 배치**:
 
 | **클래스** | **메서드** |
 | --- | --- |
-| `EtaRefresher` | `refresh(Long companionId)` - `afterCommit`에서 비동기 호출. 실패 시 상한값 기록 |
-| `KakaoNaviClient` | `estimateDuration(origin, dest)` |
+| `EtaRefresher` | `refresh(TaxiPotRideStartedEvent event)` - `@Async` + `@TransactionalEventListener`(커밋 후) |
+| `KakaoNaviClient` | `estimateDuration(originLat, originLng, destLat, destLng)` → `Optional<Duration>`. 실패하면 빈 값 |
+| `TaxiPotService` | `estimateArrival(Long companionId, LocalDateTime etaAt)` - 운행 중일 때만 갱신 |
 | `TaxiPotArrivalScheduler` | `sweep()` - 자동 취소 배치와 같은 스케줄러 (10분 주기) |
 
 - **배치 조건**:
@@ -392,7 +394,8 @@ SELECT id FROM companions
 ```
 
 - 길찾기 호출을 **트랜잭션 밖에 두는 이유** - 카카오모빌리티 장애가 운행 시작을 롤백시키면 안 됩니다. 유저 도메인에서 카카오 unlink를 트랜잭션 밖으로 뺀 것과 같은 판단입니다.
-- **재시도 큐를 두지 않습니다.** 실패하면 상한값이 들어가고, 그 전에 방장이 도착하면 위치 감지가 먼저 카드를 띄웁니다.
+- **재시도 큐를 두지 않습니다.** 실패하면 기본값이 남고, 그 전에 방장이 도착하면 위치 감지가 먼저 카드를 띄웁니다.
+- **덮어쓸 때 잠그지 않습니다.** 운행 종료 버튼은 운행 종료 확인 카드에만 있고, 카드는 eta_at 도달이나 도착지 근처 10초 유지 뒤에 뜹니다. 그래서 길찾기 응답(몇 초)과 운행 종료가 겹치지 않습니다. 겹쳐도 카드가 남아 있어 방장이 다시 누르면 됩니다.
 - **값이 부정확해도 되는 이유** - `eta_at`은 "카드를 언제 띄울까"의 기준일 뿐이고 확정은 사람이 합니다. 일찍 뜨면 방장이 무시하면 되고 카드는 남아 있습니다. 늦게 뜨는 쪽이 나쁜데 그건 위치 감지가 커버합니다.
 - 카카오 모빌리티의 길찾기 REST API를 호출하여, 추정 시간을 가져옵니다.
 
