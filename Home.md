@@ -1,7 +1,8 @@
 # 모여타 🧑‍🤝‍🧑
 
 ### 프로젝트 기간: 2026.08.24 ~ <br>
-### [서비스 바로가기](your-link)
+### [서비스 바로가기](https://moyeota.com)
+### [MVP 시연영상](https://drive.google.com/file/d/1iX8wChyc3l1q__m5eGFQ4Xq17Lcn5ejt/view?usp=sharing)
 
 <br>
 
