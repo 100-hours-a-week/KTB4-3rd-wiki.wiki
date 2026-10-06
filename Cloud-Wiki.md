@@ -1,5 +1,7 @@
 # KTB4-3rd CLOUD Wiki
 
+[Cloud Wiki 홈](https://github.com/100-hours-a-week/KTB4-3rd-CLOUD/wiki)
+
 ### 1. EC2 + Docker Compose 기반 초기 배포 설계
 
 | 문서 | 핵심 |
