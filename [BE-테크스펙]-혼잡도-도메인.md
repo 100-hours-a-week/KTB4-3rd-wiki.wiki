@@ -62,7 +62,7 @@
 
 ### 전체 흐름
 
-글이 올라오면 그 사실이 Kafka 에 남는다. worker 가 스팟별로 잠깐 모았다가 그 스팟의 최근 글과 기존 판정을 담아 분석 요청 토픽에 넣으면, AI 서버가 토픽에서 직접 읽어 분석하고 결과 토픽으로 돌려준다. worker 가 결과를 MySQL 에 저장하고, 상태가 바뀐 스팟만 사실로 남겨 Redis 와 이력에 쓴다. 웹은 60초마다 조회만 한다.
+글이 올라오면 그 사실이 Kafka 에 남는다. worker 가 스팟별로 잠깐 모았다가 그 스팟의 최근 글과 기존 판정을 담아 분석 요청 토픽에 넣으면, AI 서버가 토픽에서 직접 읽어 분석하고 결과 토픽으로 돌려준다. worker 가 결과를 받아 이력(MongoDB), 최신값(MySQL), Redis 순서로 쓴다. 웹은 60초마다 조회만 한다.
 
 ```mermaid
 flowchart TB
@@ -75,11 +75,9 @@ flowchart TB
     T -->|직접 소비| AI[AI 서버]
     AI -->|스팟 결과 + 새 판정| RT["혼잡도 분석 결과 토픽<br/>키 = spot_id"]
     RT --> C[worker 결과 소비자]
-    C -->|판정 저장 · 결과 갱신| DB
-    C -->|상태가 바뀌면| F["혼잡도 바뀜 토픽"]
-    F --> H[worker 기록 소비자]
-    H --> R[(Redis<br/>스팟별 최신값)]
-    H --> M[(MongoDB<br/>이력)]
+    C -->|1 이력| M[(MongoDB<br/>이력)]
+    C -->|2 판정 저장 · 최신값 조건부 갱신| DB
+    C -->|3 최신값| R[(Redis<br/>스팟별 최신값)]
     WEB[웹] -->|60초마다 지도 범위 조회| Q[rest] --> R
 ```
 
@@ -99,8 +97,7 @@ flowchart TB
 | rest | 글·댓글을 저장할 때 좌표로 가장 가까운 스팟을 정해 `spot_id` 를 같이 저장하고, 커밋 뒤 글 바뀜 사실을 발행 |
 | worker 혼잡도 묶기 | 글 바뀜 사실을 스팟별로 모은다. 첫 글이 오면 최소 간격을 재기 시작하고, 끝나면 그 스팟의 유효 범위 안 글·댓글과 저장된 판정을 조회해 분석 요청 한 건으로 발행 |
 | AI | 분석 요청 토픽을 직접 읽는다. 판정이 없는 글만 LLM 으로 판정하고, 묶음 전체로 스팟의 상태·점수·대표 원인을 계산해 결과 토픽에 발행. DB 를 보지 않고 상태를 갖지 않는다 |
-| worker 결과 소비자 | 결과 토픽을 읽어 새 판정과 스팟 결과를 저장. 상태가 바뀌면 혼잡도 바뀜 사실을 발행 |
-| worker 기록 소비자 | 혼잡도 바뀜 사실을 읽어 Redis 최신값을 갱신하고 MongoDB 이력에 쓴다 |
+| worker 결과 소비자 | 결과 토픽을 읽어 이력을 MongoDB 에 쓰고, 새 판정과 최신값을 MySQL 에 저장한 뒤 Redis 를 갱신 |
 | worker 스케줄러 (하루 1회) | 유효 범위 안에 글이 있는데 분석이 없는 스팟을 찾아 요청을 넣는 안전망 |
 
 AI 는 DB 를 보지 않으므로 분석에 필요한 글은 전부 요청 메시지에 담긴다. 글이 없는 스팟은 어떤 단계도 거치지 않는다. 지도 표시는 마지막 글 시각에 유효 범위를 더한 시점이 지나면 조회 때 내려간다.
@@ -123,8 +120,8 @@ AI 는 DB 를 보지 않으므로 분석에 필요한 글은 전부 요청 메�
 | 데이터 | 저장소 | 역할 |
 | --- | --- | --- |
 | 스팟, 글, 판정, 최신값 | MySQL | 정본. 판정 삽입과 결과 갱신을 한 트랜잭션에 묶는다 |
-| 이력 | MongoDB 시계열 컬렉션 | 상태가 바뀐 틱마다 문서 하나. metaField `spot_id`, timeField `calculated_at`, TTL 로 보존 |
-| 최신값 읽기 | Redis | 캐시. 기록 소비자가 갱신하고 조회 API 가 읽는다. 비어 있으면 MySQL 에서 채운다 |
+| 이력 | MongoDB 시계열 컬렉션 | 상태가 바뀐 틱마다 문서 하나. metaField `spot_id`, timeField `calculated_at`, TTL 로 보존. 유일 인덱스를 만들 수 없어 중복은 읽을 때 (`spot_id`, `calculated_at`) 로 거른다 |
+| 최신값 읽기 | Redis | 캐시. 결과 소비자가 갱신하고 조회 API 가 읽는다. 비어 있으면 MySQL 에서 채운다 |
 
 이력 문서 하나는 이렇게 생겼다. `evidence` 는 처음엔 비워 두고, 근거 글 목록이 필요해지면 채운다.
 
@@ -243,14 +240,12 @@ AI 는 DB 를 보지 않으므로 분석에 필요한 글은 전부 요청 메�
   1. `congestion.analysis.request` 를 직접 읽는다. 파티션당 한 건씩 처리하므로 파티션 수가 AI 가 동시에 처리하는 스팟 수다
   2. 판정이 없는 글만 LLM 에 넣고, 묶음으로 스팟 결과를 계산한다
   3. `congestion.analysis.result` 에 결과와 새 판정을 발행한 뒤 요청의 오프셋을 커밋한다
-- **결과 반영** (`CongestionResultConsumer`, worker, 스팟 1건당 하나의 트랜잭션):
-  1. `as_of` 가 `congestion_scores.calculated_at` 보다 오래됐으면 버린다
-  2. 새 판정을 `congestion_signal_judgments` 에 넣는다(유일 키, 있으면 무시)
-  3. `congestion_scores` 를 `calculated_at < as_of` 조건으로 갱신한다
-  4. 상태가 바뀌었으면 커밋 뒤 `congestion.updated` 에 결과를 발행한다
-- **기록** (`CongestionHistoryConsumer`, worker):
-  1. Redis 최신값을 갱신한다
-  2. MongoDB 이력에 틱 문서를 넣는다. (`spot_id`, `calculated_at`) 유일
+- **결과 반영** (`CongestionResultConsumer`, worker):
+  1. `congestion_scores` 의 현재 값을 읽는다. `as_of` 가 `calculated_at` 보다 오래됐으면 버린다. 같으면 이미 반영된 결과이니 Redis 만 다시 쓰고 끝낸다
+  2. 상태가 바뀌었으면 MongoDB 이력에 틱 문서를 넣는다
+  3. 한 트랜잭션에서 새 판정을 `congestion_signal_judgments` 에 넣고(유일 키, 있으면 무시) `congestion_scores` 를 `calculated_at < as_of` 조건으로 갱신한다
+  4. Redis 최신값을 갱신한다
+- **이 순서인 이유**: 최신값을 먼저 갱신하고 이력을 쓰기 전에 죽으면, 다시 시도할 때 1번에서 이미 반영된 결과로 보여 그 틱이 이력에서 빠진다. 이력을 먼저 쓰면 다시 시도할 때 이력이 한 번 더 들어갈 뿐이다. 시계열 컬렉션은 유일 인덱스를 만들 수 없어 쓸 때 막지 못하므로, 읽을 때 (`spot_id`, `calculated_at`) 로 거른다
 - **실패**:
 
 | 상황 | 처리 |
@@ -259,7 +254,7 @@ AI 는 DB 를 보지 않으므로 분석에 필요한 글은 전부 요청 메�
 | 요청 형식 오류 | AI 가 바로 DLT |
 | AI 인스턴스가 죽음 | 오프셋 커밋 전이라 다른 인스턴스가 처음부터. AI 가 상태를 갖지 않아 결과가 같다 |
 | 결과 반영 실패 | Spring 재시도 토픽 3회 뒤 DLT |
-| 같은 결과가 두 번 옴 | 판정은 유일 키, 결과는 `as_of` 조건이라 한 번만 반영된다 |
+| 같은 결과가 두 번 옴 | 판정은 유일 키, 최신값은 `as_of` 조건이라 한 번만 반영된다. 이력은 한 번 더 들어갈 수 있고 읽을 때 거른다 |
 
 - 엔드포인트가 아니지만 명세에 적는 이유 — 클라이언트가 관측하는 변화다. 글을 쓰면 최소 간격 뒤 지도의 핀이 바뀐다.
 
@@ -320,6 +315,6 @@ Spring 이 스팟 하나의 스냅샷을 요청 토픽에 넣으면 AI 가 직�
 - **Database**: MySQL 8 — 정본. `POINT SRID 4326` 공간 인덱스로 글을 스팟에 맨다
 - **History**: MongoDB 시계열 컬렉션 — 이력
 - **Cache**: Redis — 스팟별 최신값
-- **Messaging**: Kafka — 글 바뀜(사실), 혼잡도 분석 요청·결과, 혼잡도 바뀜(사실). Spring Kafka `@KafkaListener`, `@RetryableTopic`
+- **Messaging**: Kafka — 글 바뀜(사실), 혼잡도 분석 요청·결과. Spring Kafka `@KafkaListener`, `@RetryableTopic`
 - **Scheduler**: Spring `@Scheduled` — 분석 안전망 (worker 에서만)
 - **외부 연동**: AI 서버(FastAPI)가 Kafka 분석 요청 토픽을 직접 소비하고 결과 토픽에 발행
