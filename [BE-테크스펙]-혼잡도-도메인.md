@@ -53,7 +53,7 @@
 - **제보 기능**: 입력은 커뮤니티 글과 댓글뿐이다. "혼잡·지연·사고"를 따로 제보하는 화면과 API 는 없다.
 - **글·댓글 삭제의 즉시 반영**: 지운 글은 다음 분석 때 자연히 빠진다. 삭제만으로 분석을 당기지 않는다.
 - **혼잡도 알림**: 상태가 바뀌었다고 사용자에게 푸시하지 않는다.
-- **스팟 관리 화면**: 스팟 목록은 운영자가 DB 에 넣는다.
+- **스팟 관리 화면**: 스팟 목록은 운영자가 MongoDB `spots` 컬렉션에 넣는다.
 - **클러스터링·범례·내 위치 표시**: 프론트가 지도 SDK 로 처리한다.
 
 ---
@@ -62,22 +62,23 @@
 
 ### 전체 흐름
 
-글이 올라오면 그 사실이 Kafka 에 남는다. worker 가 스팟별로 잠깐 모았다가 그 스팟의 최근 글과 기존 판정을 담아 분석 요청 토픽에 넣으면, AI 서버가 토픽에서 직접 읽어 분석하고 결과 토픽으로 돌려준다. worker 가 결과를 받아 이력(MongoDB), 최신값(MySQL), Redis 순서로 쓴다. 웹은 60초마다 조회만 한다.
+글이 올라오면 그 사실이 Kafka 에 남는다. worker 가 그 글이 어느 스팟에 속하는지 정해 MongoDB 에 적재하고, 스팟별로 잠깐 모았다가 그 스팟의 최근 글과 기존 판정을 담아 분석 요청 토픽에 넣는다. AI 서버가 토픽에서 직접 읽어 분석하고 결과 토픽으로 돌려주면, worker 가 이력, 판정, 최신값, Redis 순서로 쓴다. 웹은 60초마다 조회만 한다.
+
+혼잡도 데이터는 모두 MongoDB 에 둔다. MySQL 의 커뮤니티 테이블은 바꾸지 않는다.
 
 ```mermaid
 flowchart TB
     U[사용자] -->|글 · 댓글 작성| REST[rest]
-    REST -->|저장, 글에 spot_id 결정| DB[(MySQL)]
-    REST -->|커밋 뒤| P["글 바뀜 토픽<br/>키 = spot_id"]
-    P --> G["worker 혼잡도 묶기<br/>스팟별로 모았다가<br/>최소 간격마다 한 번"]
-    G -->|20분 치 글 · 댓글 + 기존 판정 조회| DB
+    REST -->|저장| SQL[(MySQL<br/>커뮤니티)]
+    REST -->|커밋 뒤| P["글 바뀜 토픽<br/>키 = post_id"]
+    P --> G["worker 혼잡도 적재 · 묶기<br/>스팟을 정해 적재하고<br/>스팟별로 최소 간격마다 한 번"]
+    G -->|적재 · 스냅샷 조회| M[(MongoDB<br/>스팟 · 글 · 판정 · 이력)]
     G -->|스냅샷을 담아 발행| T["혼잡도 분석 요청 토픽<br/>키 = spot_id"]
     T -->|직접 소비| AI[AI 서버]
     AI -->|스팟 결과 + 새 판정| RT["혼잡도 분석 결과 토픽<br/>키 = spot_id"]
     RT --> C[worker 결과 소비자]
-    C -->|1 이력| M[(MongoDB<br/>이력)]
-    C -->|2 판정 저장 · 최신값 조건부 갱신| DB
-    C -->|3 최신값| R[(Redis<br/>스팟별 최신값)]
+    C -->|이력 · 판정 · 최신값| M
+    C -->|최신값| R[(Redis<br/>스팟별 최신값)]
     WEB[웹] -->|60초마다 지도 범위 조회| Q[rest] --> R
 ```
 
@@ -94,34 +95,38 @@ flowchart TB
 
 | 곳 | 하는 일 |
 | --- | --- |
-| rest | 글·댓글을 저장할 때 좌표로 가장 가까운 스팟을 정해 `spot_id` 를 같이 저장하고, 커밋 뒤 글 바뀜 사실을 발행 |
-| worker 혼잡도 묶기 | 글 바뀜 사실을 스팟별로 모은다. 첫 글이 오면 최소 간격을 재기 시작하고, 끝나면 그 스팟의 유효 범위 안 글·댓글과 저장된 판정을 조회해 분석 요청 한 건으로 발행 |
+| rest | 글·댓글을 MySQL 에 저장하고, 커밋 뒤 글 바뀜 사실을 발행. 혼잡도 데이터는 건드리지 않는다 |
+| worker 혼잡도 적재·묶기 | 글이면 좌표로 반경 안 가장 가까운 스팟을 찾고, 댓글이면 부모 글의 스팟을 따라 `signals` 에 넣는다. 그 스팟의 최소 간격을 재기 시작하고, 끝나면 유효 범위 안 글·댓글과 기존 판정을 모아 분석 요청 한 건으로 발행 |
 | AI | 분석 요청 토픽을 직접 읽는다. 판정이 없는 글만 LLM 으로 판정하고, 묶음 전체로 스팟의 상태·점수·대표 원인을 계산해 결과 토픽에 발행. DB 를 보지 않고 상태를 갖지 않는다 |
-| worker 결과 소비자 | 결과 토픽을 읽어 이력을 MongoDB 에 쓰고, 새 판정과 최신값을 MySQL 에 저장한 뒤 Redis 를 갱신 |
+| worker 결과 소비자 | 결과 토픽을 읽어 상태가 바뀐 틱을 이력에 먼저 쓰고, 새 판정과 최신값을 저장한 뒤 Redis 를 갱신 |
 | worker 스케줄러 (하루 1회) | 유효 범위 안에 글이 있는데 분석이 없는 스팟을 찾아 요청을 넣는 안전망 |
 
 AI 는 DB 를 보지 않으므로 분석에 필요한 글은 전부 요청 메시지에 담긴다. 글이 없는 스팟은 어떤 단계도 거치지 않는다. 지도 표시는 마지막 글 시각에 유효 범위를 더한 시점이 지나면 조회 때 내려간다.
 
 ### 데이터베이스 스키마 (ERD)
 
-| 테이블 | 주요 컬럼 및 역할 |
-| --- | --- |
-| `congestion_spots` | `id`, `type`(ROUTE · STATION), `name`, `lat`, `lng`, `location`(공간 인덱스). 스팟 목록 |
-| `congestion_scores` | `spot_id`(PK), `status`, `score`, `reason`, `report_count`, `last_reported_at`, `calculated_at`. 스팟별 최신값 |
-| `congestion_signal_judgments` | `post_id`, `comment_id`(둘이 유일 키), `relevant`, `level`, `cause_code`, `cause_summary`, `author_id`, `created_at`. 글·댓글별 AI 판정 |
-| `community_posts` | 기존 테이블에 `spot_id` 컬럼 추가. 저장 시점에 좌표로 정한다 |
+혼잡도 데이터는 MongoDB 컬렉션 세 개에 둔다. MySQL 에는 혼잡도 테이블이 없다.
+
+| 컬렉션 | 문서 하나 | 인덱스 |
+| --- | --- | --- |
+| `spots` | 스팟 하나. `type`(ROUTE · STATION), `name`, `location`(GeoJSON 좌표), 최신값 `status`, `score`, `cause_code`, `cause_summary`, `report_count`, `last_reported_at`, `calculated_at` | `location` 2dsphere |
+| `signals` | 글 또는 댓글 하나. `post_id`, `comment_id`(원글이면 null), `spot_id`, `author_key`, `created_at`, `content`, 판정 `relevant`, `level`, `cause_code`, `cause_summary`(판정 전엔 없음) | (`post_id`, `comment_id`) 유일, (`spot_id`, `created_at`) |
+| `congestion_history` | 상태가 바뀐 틱 하나 | 시계열 컬렉션. metaField `spot_id`, timeField `calculated_at` |
 
 - `status` 는 `SMOOTH`, `CONGESTED`, `CROWDED`, `DELAYED`, `ACCIDENT` 다섯 가지다.
 - `score` 는 0~100. 원활 0~40, 혼잡 41~70, 붐빔 71~100.
-- 이력은 MySQL 테이블이 아니라 MongoDB 에 둔다(아래 저장소).
+- 글은 반경 안 가장 가까운 스팟에 맨다. 반경 밖이면 적재하지 않는다. 댓글은 부모 글의 스팟을 따른다.
 
 ### 저장소
 
 | 데이터 | 저장소 | 역할 |
 | --- | --- | --- |
-| 스팟, 글, 판정, 최신값 | MySQL | 정본. 판정 삽입과 결과 갱신을 한 트랜잭션에 묶는다 |
-| 이력 | MongoDB 시계열 컬렉션 | 상태가 바뀐 틱마다 문서 하나. metaField `spot_id`, timeField `calculated_at`, TTL 로 보존. 유일 인덱스를 만들 수 없어 중복은 읽을 때 (`spot_id`, `calculated_at`) 로 거른다 |
-| 최신값 읽기 | Redis | 캐시. 결과 소비자가 갱신하고 조회 API 가 읽는다. 비어 있으면 MySQL 에서 채운다 |
+| 스팟, 글 사본과 판정, 최신값, 이력 | MongoDB | 혼잡도는 커뮤니티 사실을 구독해 자기 데이터를 갖는다. 글과 판정이 한 문서라 스냅샷이 조인 없이 나오고, 가장 가까운 스팟을 `$near` 로 바로 찾는다 |
+| 최신값 읽기 | Redis | 캐시. 결과 소비자가 갱신하고 조회 API 가 읽는다. 비어 있으면 MongoDB `spots` 에서 채운다 |
+
+- 글 본문은 MySQL 이 정본이고 `signals` 에 사본이 있다. 수정은 다시 분석하지 않으니 어긋나도 결과가 같다.
+- 여러 문서를 묶는 트랜잭션은 쓰지 않는다. 판정은 판정이 없을 때만, 최신값은 `calculated_at < as_of` 일 때만 바꾸므로 각 단계가 멱등이다.
+- 이력은 시계열 컬렉션이라 유일 인덱스를 만들 수 없다. 같은 틱이 한 번 더 들어가면 읽을 때 (`spot_id`, `calculated_at`) 로 거른다.
 
 이력 문서 하나는 이렇게 생겼다. `evidence` 는 처음엔 비워 두고, 근거 글 목록이 필요해지면 채운다.
 
@@ -181,10 +186,10 @@ AI 는 DB 를 보지 않으므로 분석에 필요한 글은 전부 요청 메�
 | `CongestionController` | `getSpots(CongestionSpotSearchRequest)` |
 | `CongestionQueryService` | `findSpotsInBounds(bounds)` |
 | `CongestionLatestCache` | `getAll()` |
-| `CongestionScoreRepository` | `findAllWithSpot()` |
+| `CongestionSpotRepository` (MongoDB) | `findAllLatest()` |
 
   - **처리 로직**:
-    1. Redis 에서 스팟별 최신값 전체를 한 번에 읽는다. 비어 있으면 MySQL 에서 읽어 채운다
+    1. Redis 에서 스팟별 최신값 전체를 한 번에 읽는다. 비어 있으면 MongoDB `spots` 에서 읽어 채운다
     2. 지도 범위 안에 있는 스팟만 고른다
     3. `last_reported_at + 유효 범위` 가 지난 스팟은 뺀다
     4. `200 + data: { spots: [...] }`
@@ -221,7 +226,7 @@ AI 는 DB 를 보지 않으므로 분석에 필요한 글은 전부 요청 메�
 | `CongestionLatestCache` | `get(spotId)` |
 
   - **처리 로직**:
-    1. Redis 에서 스팟 하나를 읽는다. 없으면 MySQL
+    1. Redis 에서 스팟 하나를 읽는다. 없으면 MongoDB `spots`
     2. 스팟이 없으면 `404`
     3. 표시 만료면 `status`, `score`, `cause_*` 를 `null` 로. 웹은 "혼잡 원인 정보 없음"을 그린다
     4. `200 + data`
@@ -230,22 +235,24 @@ AI 는 DB 를 보지 않으므로 분석에 필요한 글은 전부 요청 메�
 
 #### 주기 분석 (Kafka 소비자)
 
-- **트리거**: 글 바뀜 토픽 `community.post.changed`(키 = `spot_id`). 글·댓글 저장 커밋 뒤 rest 가 발행한다. 메시지는 `spot_id`, `post_id`, 댓글이면 `comment_id`, 작성 시각
-- **묶기** (`CongestionBundleConsumer`, worker):
-  1. 스팟의 첫 사실이 오면 최소 간격 타이머를 시작한다
-  2. 간격 안에 오는 같은 스팟의 사실은 합친다
-  3. 간격이 끝나면 그 스팟의 유효 범위 안 글·댓글과 `congestion_signal_judgments` 를 조회한다
-  4. `congestion.analysis.request` 에 스냅샷을 담아 한 건 발행한다(아래 계약)
+- **트리거**: 글 바뀜 토픽 `community.post.changed`(키 = `post_id`). 글·댓글 저장 커밋 뒤 rest 가 발행한다. 메시지는 `post_id`, 댓글이면 `comment_id`, 작성자 키, 작성 시각, 본문, 원글이면 좌표
+- **적재·묶기** (`CongestionSignalConsumer`, worker):
+  1. 원글이면 `spots` 에서 `$near` 로 반경 안 가장 가까운 스팟을 찾는다. 없으면 여기서 끝
+  2. 댓글이면 `signals` 에서 부모 글의 `spot_id` 를 찾는다. 부모 글이 없으면 여기서 끝. 키가 `post_id` 라 부모 글은 늘 먼저 와 있다
+  3. `signals` 에 넣는다. (`post_id`, `comment_id`) 유일이라 두 번 들어가지 않는다
+  4. 그 스팟의 첫 글이면 최소 간격 타이머를 시작한다. 이미 재고 있으면 합친다
+  5. 간격이 끝나면 `signals` 에서 그 스팟의 유효 범위 안 글·댓글과 판정을 조회해 `congestion.analysis.request` 에 한 건 발행한다(아래 계약)
 - **분석** (AI 서버):
   1. `congestion.analysis.request` 를 직접 읽는다. 파티션당 한 건씩 처리하므로 파티션 수가 AI 가 동시에 처리하는 스팟 수다
   2. 판정이 없는 글만 LLM 에 넣고, 묶음으로 스팟 결과를 계산한다
   3. `congestion.analysis.result` 에 결과와 새 판정을 발행한 뒤 요청의 오프셋을 커밋한다
 - **결과 반영** (`CongestionResultConsumer`, worker):
-  1. `congestion_scores` 의 현재 값을 읽는다. `as_of` 가 `calculated_at` 보다 오래됐으면 버린다. 같으면 이미 반영된 결과이니 Redis 만 다시 쓰고 끝낸다
-  2. 상태가 바뀌었으면 MongoDB 이력에 틱 문서를 넣는다
-  3. 한 트랜잭션에서 새 판정을 `congestion_signal_judgments` 에 넣고(유일 키, 있으면 무시) `congestion_scores` 를 `calculated_at < as_of` 조건으로 갱신한다
-  4. Redis 최신값을 갱신한다
-- **이 순서인 이유**: 최신값을 먼저 갱신하고 이력을 쓰기 전에 죽으면, 다시 시도할 때 1번에서 이미 반영된 결과로 보여 그 틱이 이력에서 빠진다. 이력을 먼저 쓰면 다시 시도할 때 이력이 한 번 더 들어갈 뿐이다. 시계열 컬렉션은 유일 인덱스를 만들 수 없어 쓸 때 막지 못하므로, 읽을 때 (`spot_id`, `calculated_at`) 로 거른다
+  1. `spots` 의 현재 최신값을 읽는다. `as_of` 가 `calculated_at` 보다 오래됐으면 버린다. 같으면 이미 반영된 결과이니 Redis 만 다시 쓰고 끝낸다
+  2. 상태가 바뀌었으면 `congestion_history` 에 틱 문서를 넣는다
+  3. `signals` 에 새 판정을 기록한다. 판정이 아직 없는 문서만 바꾼다
+  4. `spots` 최신값을 `calculated_at < as_of` 조건으로 갱신한다
+  5. Redis 최신값을 갱신한다
+- **이 순서인 이유**: 최신값을 먼저 갱신하고 이력을 쓰기 전에 죽으면, 다시 시도할 때 1번에서 이미 반영된 결과로 보여 그 틱이 이력에서 빠진다. 이력을 먼저 쓰면 다시 시도할 때 이력이 한 번 더 들어갈 뿐이고 읽을 때 거른다
 - **실패**:
 
 | 상황 | 처리 |
@@ -253,8 +260,10 @@ AI 는 DB 를 보지 않으므로 분석에 필요한 글은 전부 요청 메�
 | LLM 호출 실패, 시간 초과 | AI 가 재시도 뒤 DLT 로 보낸다. 그 스팟은 직전 값을 유지하고 다음 글이 오면 다시 분석된다 |
 | 요청 형식 오류 | AI 가 바로 DLT |
 | AI 인스턴스가 죽음 | 오프셋 커밋 전이라 다른 인스턴스가 처음부터. AI 가 상태를 갖지 않아 결과가 같다 |
+| 적재·묶기가 죽음 | 글 바뀜 사실은 토픽에 남아 다른 인스턴스가 처음부터 읽는다. `signals` 는 유일 인덱스라 두 번 들어가지 않고, 모으던 간격은 다시 시작된다 |
 | 결과 반영 실패 | Spring 재시도 토픽 3회 뒤 DLT |
-| 같은 결과가 두 번 옴 | 판정은 유일 키, 최신값은 `as_of` 조건이라 한 번만 반영된다. 이력은 한 번 더 들어갈 수 있고 읽을 때 거른다 |
+| 같은 결과가 두 번 옴 | 판정은 없을 때만, 최신값은 `as_of` 조건이라 한 번만 반영된다. 이력은 한 번 더 들어갈 수 있고 읽을 때 거른다 |
+| MongoDB 장애 | 적재와 결과 반영이 재시도 뒤 DLT 로 간다. 조회는 Redis 의 마지막 값으로 버틴다 |
 
 - 엔드포인트가 아니지만 명세에 적는 이유 — 클라이언트가 관측하는 변화다. 글을 쓰면 최소 간격 뒤 지도의 핀이 바뀐다.
 
@@ -263,7 +272,7 @@ AI 는 DB 를 보지 않으므로 분석에 필요한 글은 전부 요청 메�
 #### 분석 안전망 (배치)
 
 - **트리거**: 스케줄러 (하루 1회, `CongestionSweepScheduler`, worker 에서만)
-- **대상**: 유효 범위 안에 글이 있는데 `calculated_at` 이 그보다 오래된 스팟
+- **대상**: `signals` 에 유효 범위 안 글이 있는데 `spots.calculated_at` 이 그보다 오래된 스팟
 - **처리 로직**: 스팟마다 묶기와 같은 방법으로 스냅샷을 모아 `congestion.analysis.request` 에 한 건 발행. 정상이라면 대상이 0건이다
 
 ---
@@ -274,7 +283,7 @@ Spring 이 스팟 하나의 스냅샷을 요청 토픽에 넣으면 AI 가 직�
 
 | 토픽 | 키 | 발행 | 소비 |
 | --- | --- | --- | --- |
-| `congestion.analysis.request` | `spot_id` | worker 혼잡도 묶기 | AI 서버 |
+| `congestion.analysis.request` | `spot_id` | worker 혼잡도 적재·묶기 | AI 서버 |
 | `congestion.analysis.result` | `spot_id` | AI 서버 | worker 결과 소비자 |
 
 두 메시지 모두 `event_id`, `schema_version` 을 넣고 헤더에 `trace_id` 를 싣는다. 요청 메시지는 스팟의 20분 치 글이라 보통 수 KB 이고, 본문 500자 글이 수백 건이어도 Kafka 기본 상한 1MB 안이다.
@@ -312,8 +321,7 @@ Spring 이 스팟 하나의 스냅샷을 요청 토픽에 넣으면 AI 가 직�
 ## 기술 스택 (Technology Stack)
 
 - **Backend**: Java 25 / Spring Boot. 같은 jar 를 `APP_ROLE` 로 rest · websocket · worker 로 나눠 띄운다
-- **Database**: MySQL 8 — 정본. `POINT SRID 4326` 공간 인덱스로 글을 스팟에 맨다
-- **History**: MongoDB 시계열 컬렉션 — 이력
+- **Database**: MongoDB — 스팟(2dsphere), 글 사본과 판정, 최신값, 이력(시계열 컬렉션). MySQL 은 커뮤니티 정본으로 그대로 두고 혼잡도 테이블은 없다
 - **Cache**: Redis — 스팟별 최신값
 - **Messaging**: Kafka — 글 바뀜(사실), 혼잡도 분석 요청·결과. Spring Kafka `@KafkaListener`, `@RetryableTopic`
 - **Scheduler**: Spring `@Scheduled` — 분석 안전망 (worker 에서만)
