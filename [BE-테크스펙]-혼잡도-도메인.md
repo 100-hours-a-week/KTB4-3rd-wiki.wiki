@@ -62,19 +62,19 @@
 
 ### 전체 흐름
 
-글이 올라오면 그 사실이 Kafka 에 남는다. worker 가 스팟별로 잠깐 모았다가 분석 요청을 토픽에 넣고, 다른 worker 가 요청을 읽어 그 스팟의 최근 글을 AI 에 보낸다. 결과는 MySQL 에 저장하고, 상태가 바뀐 스팟만 사실로 남겨 Redis 와 이력에 쓴다. 웹은 60초마다 조회만 한다.
+글이 올라오면 그 사실이 Kafka 에 남는다. worker 가 스팟별로 잠깐 모았다가 그 스팟의 최근 글과 기존 판정을 담아 분석 요청 토픽에 넣으면, AI 서버가 토픽에서 직접 읽어 분석하고 결과 토픽으로 돌려준다. worker 가 결과를 MySQL 에 저장하고, 상태가 바뀐 스팟만 사실로 남겨 Redis 와 이력에 쓴다. 웹은 60초마다 조회만 한다.
 
 ```mermaid
-flowchart LR
+flowchart TB
     U[사용자] -->|글 · 댓글 작성| REST[rest]
     REST -->|저장, 글에 spot_id 결정| DB[(MySQL)]
     REST -->|커밋 뒤| P["글 바뀜 토픽<br/>키 = spot_id"]
     P --> G["worker 혼잡도 묶기<br/>스팟별로 모았다가<br/>최소 간격마다 한 번"]
-    G --> T["혼잡도 분석 요청 토픽<br/>키 = spot_id"]
-    T --> C[worker 분석 소비자]
-    C -->|20분 치 글 · 댓글 + 기존 판정 조회| DB
-    C -->|HTTP| AI[AI 서버]
-    AI -->|스팟 결과 + 새 판정| C
+    G -->|20분 치 글 · 댓글 + 기존 판정 조회| DB
+    G -->|스냅샷을 담아 발행| T["혼잡도 분석 요청 토픽<br/>키 = spot_id"]
+    T -->|직접 소비| AI[AI 서버]
+    AI -->|스팟 결과 + 새 판정| RT["혼잡도 분석 결과 토픽<br/>키 = spot_id"]
+    RT --> C[worker 결과 소비자]
     C -->|판정 저장 · 결과 갱신| DB
     C -->|상태가 바뀌면| F["혼잡도 바뀜 토픽"]
     F --> H[worker 기록 소비자]
@@ -90,20 +90,20 @@ flowchart LR
 | 유효 범위 | 분석 시점에서 몇 분 전 글까지 근거로 쓰는가 | 20분 |
 | 최소 간격 | 같은 스팟을 다시 분석하기까지 최소한 띄우는 시간 | 60초 |
 
-둘 다 서버 설정값이고, 유효 범위가 최소 간격보다 짧으면 안 된다. 유효 범위, 최근성 가중치, 사고·지연 확정 건수는 서버가 AI 요청에 실어 보내고 AI 는 그 값을 쓴다.
+둘 다 서버 설정값이고, 유효 범위가 최소 간격보다 짧으면 안 된다. 유효 범위, 최근성 가중치, 사고·지연 확정 건수는 서버가 분석 요청 메시지에 실어 보내고 AI 는 그 값을 쓴다.
 
 ### 누가 무엇을 하나
 
 | 곳 | 하는 일 |
 | --- | --- |
 | rest | 글·댓글을 저장할 때 좌표로 가장 가까운 스팟을 정해 `spot_id` 를 같이 저장하고, 커밋 뒤 글 바뀜 사실을 발행 |
-| worker 혼잡도 묶기 | 글 바뀜 사실을 스팟별로 모은다. 첫 글이 오면 최소 간격을 재기 시작하고, 끝나면 분석 요청을 한 건 발행 |
-| worker 분석 소비자 | 요청을 읽어 그 스팟의 유효 범위 안 글·댓글과 저장된 판정을 조회해 AI 를 부르고, 돌아온 새 판정과 결과를 저장. 상태가 바뀌면 혼잡도 바뀜 사실을 발행 |
+| worker 혼잡도 묶기 | 글 바뀜 사실을 스팟별로 모은다. 첫 글이 오면 최소 간격을 재기 시작하고, 끝나면 그 스팟의 유효 범위 안 글·댓글과 저장된 판정을 조회해 분석 요청 한 건으로 발행 |
+| AI | 분석 요청 토픽을 직접 읽는다. 판정이 없는 글만 LLM 으로 판정하고, 묶음 전체로 스팟의 상태·점수·대표 원인을 계산해 결과 토픽에 발행. DB 를 보지 않고 상태를 갖지 않는다 |
+| worker 결과 소비자 | 결과 토픽을 읽어 새 판정과 스팟 결과를 저장. 상태가 바뀌면 혼잡도 바뀜 사실을 발행 |
 | worker 기록 소비자 | 혼잡도 바뀜 사실을 읽어 Redis 최신값을 갱신하고 MongoDB 이력에 쓴다 |
 | worker 스케줄러 (하루 1회) | 유효 범위 안에 글이 있는데 분석이 없는 스팟을 찾아 요청을 넣는 안전망 |
-| AI | 받은 글 중 판정이 없는 것만 LLM 으로 판정하고, 묶음 전체로 스팟의 상태·점수·대표 원인을 계산해 응답. 상태를 갖지 않는다 |
 
-글이 없는 스팟은 어떤 단계도 거치지 않는다. 지도 표시는 마지막 글 시각에 유효 범위를 더한 시점이 지나면 조회 때 내려간다.
+AI 는 DB 를 보지 않으므로 분석에 필요한 글은 전부 요청 메시지에 담긴다. 글이 없는 스팟은 어떤 단계도 거치지 않는다. 지도 표시는 마지막 글 시각에 유효 범위를 더한 시점이 지나면 조회 때 내려간다.
 
 ### 데이터베이스 스키마 (ERD)
 
@@ -237,18 +237,29 @@ flowchart LR
 - **묶기** (`CongestionBundleConsumer`, worker):
   1. 스팟의 첫 사실이 오면 최소 간격 타이머를 시작한다
   2. 간격 안에 오는 같은 스팟의 사실은 합친다
-  3. 간격이 끝나면 `congestion.analysis.request` 에 `{ spot_id, as_of }` 한 건을 발행한다
-- **분석** (`CongestionAnalysisConsumer`, worker, 스팟 1건당 하나의 트랜잭션):
+  3. 간격이 끝나면 그 스팟의 유효 범위 안 글·댓글과 `congestion_signal_judgments` 를 조회한다
+  4. `congestion.analysis.request` 에 스냅샷을 담아 한 건 발행한다(아래 계약)
+- **분석** (AI 서버):
+  1. `congestion.analysis.request` 를 직접 읽는다. 파티션당 한 건씩 처리하므로 파티션 수가 AI 가 동시에 처리하는 스팟 수다
+  2. 판정이 없는 글만 LLM 에 넣고, 묶음으로 스팟 결과를 계산한다
+  3. `congestion.analysis.result` 에 결과와 새 판정을 발행한 뒤 요청의 오프셋을 커밋한다
+- **결과 반영** (`CongestionResultConsumer`, worker, 스팟 1건당 하나의 트랜잭션):
   1. `as_of` 가 `congestion_scores.calculated_at` 보다 오래됐으면 버린다
-  2. 스팟의 유효 범위 안 글·댓글과 `congestion_signal_judgments` 를 조회한다
-  3. AI 에 HTTP 로 보낸다(아래 계약). 응답은 스팟 결과와 새 판정
-  4. 새 판정을 `congestion_signal_judgments` 에 넣는다(유일 키, 있으면 무시)
-  5. `congestion_scores` 를 `calculated_at < as_of` 조건으로 갱신한다
-  6. 상태가 바뀌었으면 커밋 뒤 `congestion.updated` 에 결과를 발행한다
+  2. 새 판정을 `congestion_signal_judgments` 에 넣는다(유일 키, 있으면 무시)
+  3. `congestion_scores` 를 `calculated_at < as_of` 조건으로 갱신한다
+  4. 상태가 바뀌었으면 커밋 뒤 `congestion.updated` 에 결과를 발행한다
 - **기록** (`CongestionHistoryConsumer`, worker):
   1. Redis 최신값을 갱신한다
   2. MongoDB 이력에 틱 문서를 넣는다. (`spot_id`, `calculated_at`) 유일
-- **실패**: AI 연결 실패·5xx·시간 초과는 재시도 토픽 3회 뒤 DLT. 형식 오류는 바로 DLT. 그 스팟은 직전 값을 유지하고 다음 글이 오면 다시 분석된다
+- **실패**:
+
+| 상황 | 처리 |
+| --- | --- |
+| LLM 호출 실패, 시간 초과 | AI 가 재시도 뒤 DLT 로 보낸다. 그 스팟은 직전 값을 유지하고 다음 글이 오면 다시 분석된다 |
+| 요청 형식 오류 | AI 가 바로 DLT |
+| AI 인스턴스가 죽음 | 오프셋 커밋 전이라 다른 인스턴스가 처음부터. AI 가 상태를 갖지 않아 결과가 같다 |
+| 결과 반영 실패 | Spring 재시도 토픽 3회 뒤 DLT |
+| 같은 결과가 두 번 옴 | 판정은 유일 키, 결과는 `as_of` 조건이라 한 번만 반영된다 |
 
 - 엔드포인트가 아니지만 명세에 적는 이유 — 클라이언트가 관측하는 변화다. 글을 쓰면 최소 간격 뒤 지도의 핀이 바뀐다.
 
@@ -258,15 +269,22 @@ flowchart LR
 
 - **트리거**: 스케줄러 (하루 1회, `CongestionSweepScheduler`, worker 에서만)
 - **대상**: 유효 범위 안에 글이 있는데 `calculated_at` 이 그보다 오래된 스팟
-- **처리 로직**: 스팟마다 `congestion.analysis.request` 에 한 건 발행. 정상이라면 대상이 0건이다
+- **처리 로직**: 스팟마다 묶기와 같은 방법으로 스냅샷을 모아 `congestion.analysis.request` 에 한 건 발행. 정상이라면 대상이 0건이다
 
 ---
 
 ### AI 연동 계약
 
-Spring 이 스팟 하나의 스냅샷을 보내고 AI 가 결과를 돌려준다. AI 는 상태를 갖지 않는다.
+Spring 이 스팟 하나의 스냅샷을 요청 토픽에 넣으면 AI 가 직접 읽어 결과 토픽에 돌려준다. AI 는 DB 를 보지 않고 상태를 갖지 않는다.
 
-- **요청** `POST /congestion-analyses`
+| 토픽 | 키 | 발행 | 소비 |
+| --- | --- | --- | --- |
+| `congestion.analysis.request` | `spot_id` | worker 혼잡도 묶기 | AI 서버 |
+| `congestion.analysis.result` | `spot_id` | AI 서버 | worker 결과 소비자 |
+
+두 메시지 모두 `event_id`, `schema_version` 을 넣고 헤더에 `trace_id` 를 싣는다. 요청 메시지는 스팟의 20분 치 글이라 보통 수 KB 이고, 본문 500자 글이 수백 건이어도 Kafka 기본 상한 1MB 안이다.
+
+- **요청 메시지**
 
 | 필드 | 뜻 |
 | --- | --- |
@@ -276,10 +294,11 @@ Spring 이 스팟 하나의 스냅샷을 보내고 AI 가 결과를 돌려준다
 | `judgments[]` | 이미 판정된 글의 판정. AI 는 여기 없는 글만 LLM 에 넣는다 |
 | `rules` | 유효 범위, 최근성 가중치 구간, 사고·지연 확정 건수 |
 
-- **응답**
+- **결과 메시지**
 
 | 필드 | 뜻 |
 | --- | --- |
+| `spot_id`, `as_of` | 요청에서 그대로 |
 | `result` | `status`, `score`, `cause_code`, `cause_summary`, `report_count`, `last_reported_at` |
 | `new_judgments[]` | 새로 판정한 글. `post_id`, `comment_id`, `relevant`, `level`, `cause_code`, `cause_summary` |
 
@@ -301,6 +320,6 @@ Spring 이 스팟 하나의 스냅샷을 보내고 AI 가 결과를 돌려준다
 - **Database**: MySQL 8 — 정본. `POINT SRID 4326` 공간 인덱스로 글을 스팟에 맨다
 - **History**: MongoDB 시계열 컬렉션 — 이력
 - **Cache**: Redis — 스팟별 최신값
-- **Messaging**: Kafka — 글 바뀜(사실), 혼잡도 분석 요청, 혼잡도 바뀜(사실). Spring Kafka `@KafkaListener`, `@RetryableTopic`
+- **Messaging**: Kafka — 글 바뀜(사실), 혼잡도 분석 요청·결과, 혼잡도 바뀜(사실). Spring Kafka `@KafkaListener`, `@RetryableTopic`
 - **Scheduler**: Spring `@Scheduled` — 분석 안전망 (worker 에서만)
-- **외부 연동**: AI 서버 `POST /congestion-analyses` (FastAPI)
+- **외부 연동**: AI 서버(FastAPI)가 Kafka 분석 요청 토픽을 직접 소비하고 결과 토픽에 발행
