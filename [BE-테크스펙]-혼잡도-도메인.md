@@ -1,1 +1,306 @@
-.
+# 혼잡도 도메인 테크 스펙
+
+## 목차
+
+- [배경](#배경-background)
+- [목표가 아닌 것](#목표가-아닌-것-non-goals)
+- [설계 및 기술 자료](#설계-및-기술-자료-architecture-and-technical-documentation)
+  - [전체 흐름](#전체-흐름)
+  - [두 가지 시간](#두-가지-시간)
+  - [누가 무엇을 하나](#누가-무엇을-하나)
+  - [데이터베이스 스키마](#데이터베이스-스키마-erd)
+  - [저장소](#저장소)
+  - [API 명세](#api-명세-api-specifications)
+  - [AI 연동 계약](#ai-연동-계약)
+- [기술 스택](#기술-스택-technology-stack)
+
+---
+
+## 배경 (Background)
+
+### 프로젝트 목표 (Objective)
+
+커뮤니티에 올라온 글과 댓글을 AI 가 분석해, 역·정류장(스팟)별 혼잡 상태를 지도에 보여 준다. 사용자는 글을 쓰기만 하고, 스팟별로 묶어 분석하고 지도에 그리는 일은 서버가 한다.
+
+#### 핵심 결과 (Key Results)
+
+- 글이 올라온 스팟의 혼잡 상태가 글 작성 뒤 2분 안에 지도에 반영된다.
+- 글이 올라오지 않은 스팟은 분석하지 않는다. AI 호출 수가 글 양에 비례한다.
+- 서버나 AI 가 재시작해도 분석 요청이 사라지지 않는다.
+
+### 문제 정의 (Problem)
+
+- 역·정류장이 지금 얼마나 붐비는지 알려 주는 곳이 없다. 커뮤니티에는 "판교역 사람 너무 많아요" 같은 글이 올라오지만 흩어져 있어서 지도에서 한눈에 볼 수 없다.
+- AI 분석은 글 하나에 수 초가 걸린다. 사용자 요청마다 부르면 응답을 막고, 모든 스팟을 주기마다 부르면 글이 없는 스팟까지 비용이 든다.
+
+### 가설 (Hypothesis)
+
+글이 바뀐 스팟만 골라 그 스팟의 최근 글을 묶어 AI 에 보내고, 결과를 저장해 두었다가 지도 조회 때 읽어 주면, 사용자는 기다리지 않고 AI 비용은 글 양에만 비례할 것이다.
+
+### 관련 자료
+
+- [기능 정의서 CONG-001 홈 혼잡도](https://www.figma.com/design/iE3aNkkCNl2OgCSQ0mOiZz/KTB-%ED%8C%80%ED%94%84%EB%A1%9C%EC%A0%9D%ED%8A%B8---3%EC%A1%B0-%EB%AA%A8%EC%97%AC%ED%83%80?node-id=12622-35594&m=dev)
+- [기능 정의서 CONG-002 혼잡도 핀 선택](https://www.figma.com/design/iE3aNkkCNl2OgCSQ0mOiZz/KTB-%ED%8C%80%ED%94%84%EB%A1%9C%EC%A0%9D%ED%8A%B8---3%EC%A1%B0-%EB%AA%A8%EC%97%AC%ED%83%80?node-id=12622-35548&m=dev)
+- [ERD](https://www.erdcloud.com/d/bFLCWE9QxAGPRXRBx)
+- AI 연동: [\[1단계\] 모델 API 설계](https://github.com/100-hours-a-week/KTB4-3rd-wiki/wiki/%5B1%EB%8B%A8%EA%B3%84%5D-%EB%AA%A8%EB%8D%B8-API-%EC%84%A4%EA%B3%84), [\[3단계\] 서비스 아키텍처 모듈화](https://github.com/100-hours-a-week/KTB4-3rd-wiki/wiki/%5B3%EB%8B%A8%EA%B3%84%5D-%EC%84%9C%EB%B9%84%EC%8A%A4-%EC%95%84%ED%82%A4%ED%85%8D%EC%B2%98-%EB%AA%A8%EB%93%88%ED%99%94)
+
+---
+
+## 목표가 아닌 것 (Non-goals)
+
+**이번 프로젝트에서 다루지 않는 내용:**
+
+- **제보 기능**: 입력은 커뮤니티 글과 댓글뿐이다. "혼잡·지연·사고"를 따로 제보하는 화면과 API 는 없다.
+- **글·댓글 삭제의 즉시 반영**: 지운 글은 다음 분석 때 자연히 빠진다. 삭제만으로 분석을 당기지 않는다.
+- **혼잡도 알림**: 상태가 바뀌었다고 사용자에게 푸시하지 않는다.
+- **스팟 관리 화면**: 스팟 목록은 운영자가 DB 에 넣는다.
+- **클러스터링·범례·내 위치 표시**: 프론트가 지도 SDK 로 처리한다.
+
+---
+
+## 설계 및 기술 자료 (Architecture and Technical Documentation)
+
+### 전체 흐름
+
+글이 올라오면 그 사실이 Kafka 에 남는다. worker 가 스팟별로 잠깐 모았다가 분석 요청을 토픽에 넣고, 다른 worker 가 요청을 읽어 그 스팟의 최근 글을 AI 에 보낸다. 결과는 MySQL 에 저장하고, 상태가 바뀐 스팟만 사실로 남겨 Redis 와 이력에 쓴다. 웹은 60초마다 조회만 한다.
+
+```mermaid
+flowchart LR
+    U[사용자] -->|글 · 댓글 작성| REST[rest]
+    REST -->|저장, 글에 spot_id 결정| DB[(MySQL)]
+    REST -->|커밋 뒤| P["글 바뀜 토픽<br/>키 = spot_id"]
+    P --> G["worker 혼잡도 묶기<br/>스팟별로 모았다가<br/>최소 간격마다 한 번"]
+    G --> T["혼잡도 분석 요청 토픽<br/>키 = spot_id"]
+    T --> C[worker 분석 소비자]
+    C -->|20분 치 글 · 댓글 + 기존 판정 조회| DB
+    C -->|HTTP| AI[AI 서버]
+    AI -->|스팟 결과 + 새 판정| C
+    C -->|판정 저장 · 결과 갱신| DB
+    C -->|상태가 바뀌면| F["혼잡도 바뀜 토픽"]
+    F --> H[worker 기록 소비자]
+    H --> R[(Redis<br/>스팟별 최신값)]
+    H --> M[(MongoDB<br/>이력)]
+    WEB[웹] -->|60초마다 지도 범위 조회| Q[rest] --> R
+```
+
+### 두 가지 시간
+
+| 이름 | 뜻 | 초기값 |
+| --- | --- | --- |
+| 유효 범위 | 분석 시점에서 몇 분 전 글까지 근거로 쓰는가 | 20분 |
+| 최소 간격 | 같은 스팟을 다시 분석하기까지 최소한 띄우는 시간 | 60초 |
+
+둘 다 서버 설정값이고, 유효 범위가 최소 간격보다 짧으면 안 된다. 유효 범위, 최근성 가중치, 사고·지연 확정 건수는 서버가 AI 요청에 실어 보내고 AI 는 그 값을 쓴다.
+
+### 누가 무엇을 하나
+
+| 곳 | 하는 일 |
+| --- | --- |
+| rest | 글·댓글을 저장할 때 좌표로 가장 가까운 스팟을 정해 `spot_id` 를 같이 저장하고, 커밋 뒤 글 바뀜 사실을 발행 |
+| worker 혼잡도 묶기 | 글 바뀜 사실을 스팟별로 모은다. 첫 글이 오면 최소 간격을 재기 시작하고, 끝나면 분석 요청을 한 건 발행 |
+| worker 분석 소비자 | 요청을 읽어 그 스팟의 유효 범위 안 글·댓글과 저장된 판정을 조회해 AI 를 부르고, 돌아온 새 판정과 결과를 저장. 상태가 바뀌면 혼잡도 바뀜 사실을 발행 |
+| worker 기록 소비자 | 혼잡도 바뀜 사실을 읽어 Redis 최신값을 갱신하고 MongoDB 이력에 쓴다 |
+| worker 스케줄러 (하루 1회) | 유효 범위 안에 글이 있는데 분석이 없는 스팟을 찾아 요청을 넣는 안전망 |
+| AI | 받은 글 중 판정이 없는 것만 LLM 으로 판정하고, 묶음 전체로 스팟의 상태·점수·대표 원인을 계산해 응답. 상태를 갖지 않는다 |
+
+글이 없는 스팟은 어떤 단계도 거치지 않는다. 지도 표시는 마지막 글 시각에 유효 범위를 더한 시점이 지나면 조회 때 내려간다.
+
+### 데이터베이스 스키마 (ERD)
+
+| 테이블 | 주요 컬럼 및 역할 |
+| --- | --- |
+| `congestion_spots` | `id`, `type`(ROUTE · STATION), `name`, `lat`, `lng`, `location`(공간 인덱스). 스팟 목록 |
+| `congestion_scores` | `spot_id`(PK), `status`, `score`, `reason`, `report_count`, `last_reported_at`, `calculated_at`. 스팟별 최신값 |
+| `congestion_signal_judgments` | `post_id`, `comment_id`(둘이 유일 키), `relevant`, `level`, `cause_code`, `cause_summary`, `author_id`, `created_at`. 글·댓글별 AI 판정 |
+| `community_posts` | 기존 테이블에 `spot_id` 컬럼 추가. 저장 시점에 좌표로 정한다 |
+
+- `status` 는 `SMOOTH`, `CONGESTED`, `CROWDED`, `DELAYED`, `ACCIDENT` 다섯 가지다.
+- `score` 는 0~100. 원활 0~40, 혼잡 41~70, 붐빔 71~100.
+- 이력은 MySQL 테이블이 아니라 MongoDB 에 둔다(아래 저장소).
+
+### 저장소
+
+| 데이터 | 저장소 | 역할 |
+| --- | --- | --- |
+| 스팟, 글, 판정, 최신값 | MySQL | 정본. 판정 삽입과 결과 갱신을 한 트랜잭션에 묶는다 |
+| 이력 | MongoDB 시계열 컬렉션 | 상태가 바뀐 틱마다 문서 하나. metaField `spot_id`, timeField `calculated_at`, TTL 로 보존 |
+| 최신값 읽기 | Redis | 캐시. 기록 소비자가 갱신하고 조회 API 가 읽는다. 비어 있으면 MySQL 에서 채운다 |
+
+이력 문서 하나는 이렇게 생겼다. `evidence` 는 처음엔 비워 두고, 근거 글 목록이 필요해지면 채운다.
+
+```json
+{
+  "spot_id": 101,
+  "calculated_at": "2026-10-27T08:31:00Z",
+  "status": "CROWDED",
+  "score": 74,
+  "cause": { "code": "EVENT", "summary": "판교 행사로 사람 몰림" },
+  "report_count": 6,
+  "last_reported_at": "2026-10-27T08:29:40Z",
+  "rules": { "window_min": 20, "weights": [1.0, 0.7, 0.4, 0.1] },
+  "evidence": []
+}
+```
+
+### API 명세 (API Specifications)
+
+- **목차**:
+  - 혼잡도 목록 조회 API
+  - 혼잡도 핀 상세 조회 API
+  - 주기 분석 (Kafka 소비자 - 엔드포인트 아님)
+  - 분석 안전망 (배치 - 엔드포인트 아님)
+
+- **공통**:
+  - 조회 API 는 로그인한 사용자에게 제공. `Authorization: Bearer {access_token}` 필수
+  - 상태가 없는 스팟(검증 필요, 표시 만료)은 목록에 나오지 않는다
+
+---
+
+#### 혼잡도 목록 조회 API
+
+- **API 명세:**
+  - `GET /api/congestion/spots?sw_lat&sw_lng&ne_lat&ne_lng`
+  - 지도 범위 안의 스팟과 최신 혼잡 상태를 돌려준다. 웹이 60초마다 부른다
+
+- **권한**:
+  - 로그인한 사용자
+
+- **응답**:
+
+| 필드 | 뜻 |
+| --- | --- |
+| `spots[].spot_id` | 스팟 ID |
+| `spots[].name`, `type` | 이름, 종류(ROUTE · STATION) |
+| `spots[].lat`, `lng` | 좌표 |
+| `spots[].status` | 혼잡 상태 |
+| `spots[].score` | 점수 0~100 |
+| `spots[].last_reported_at` | 마지막 근거 글 시각 |
+
+- **구현 상세**:
+  - **클래스 배치**:
+
+| 클래스 | 메서드 |
+| --- | --- |
+| `CongestionController` | `getSpots(CongestionSpotSearchRequest)` |
+| `CongestionQueryService` | `findSpotsInBounds(bounds)` |
+| `CongestionLatestCache` | `getAll()` |
+| `CongestionScoreRepository` | `findAllWithSpot()` |
+
+  - **처리 로직**:
+    1. Redis 에서 스팟별 최신값 전체를 한 번에 읽는다. 비어 있으면 MySQL 에서 읽어 채운다
+    2. 지도 범위 안에 있는 스팟만 고른다
+    3. `last_reported_at + 유효 범위` 가 지난 스팟은 뺀다
+    4. `200 + data: { spots: [...] }`
+
+---
+
+#### 혼잡도 핀 상세 조회 API
+
+- **API 명세:**
+  - `GET /api/congestion/spots/{spot_id}`
+  - 핀을 눌렀을 때 말풍선에 보일 내용
+
+- **권한**:
+  - 로그인한 사용자
+
+- **응답**:
+
+| 필드 | 뜻 |
+| --- | --- |
+| `spot_id`, `name`, `type` | 스팟 |
+| `status`, `score` | 혼잡 상태와 점수. 상태가 없으면 `null` |
+| `cause_code` | 대표 원인 코드. `ACCIDENT`, `DELAY`, `QUEUE`, `EVENT`, `TRAFFIC` 또는 `null` |
+| `cause_summary` | 대표 원인 문장. 40자 이내 또는 `null` |
+| `report_count` | 근거 글 수 |
+| `last_reported_at` | 마지막 근거 글 시각 |
+
+- **구현 상세**:
+  - **클래스 배치**:
+
+| 클래스 | 메서드 |
+| --- | --- |
+| `CongestionController` | `getSpot(Long spotId)` |
+| `CongestionQueryService` | `findSpot(Long spotId)` |
+| `CongestionLatestCache` | `get(spotId)` |
+
+  - **처리 로직**:
+    1. Redis 에서 스팟 하나를 읽는다. 없으면 MySQL
+    2. 스팟이 없으면 `404`
+    3. 표시 만료면 `status`, `score`, `cause_*` 를 `null` 로. 웹은 "혼잡 원인 정보 없음"을 그린다
+    4. `200 + data`
+
+---
+
+#### 주기 분석 (Kafka 소비자)
+
+- **트리거**: 글 바뀜 토픽 `community.post.changed`(키 = `spot_id`). 글·댓글 저장 커밋 뒤 rest 가 발행한다. 메시지는 `spot_id`, `post_id`, 댓글이면 `comment_id`, 작성 시각
+- **묶기** (`CongestionBundleConsumer`, worker):
+  1. 스팟의 첫 사실이 오면 최소 간격 타이머를 시작한다
+  2. 간격 안에 오는 같은 스팟의 사실은 합친다
+  3. 간격이 끝나면 `congestion.analysis.request` 에 `{ spot_id, as_of }` 한 건을 발행한다
+- **분석** (`CongestionAnalysisConsumer`, worker, 스팟 1건당 하나의 트랜잭션):
+  1. `as_of` 가 `congestion_scores.calculated_at` 보다 오래됐으면 버린다
+  2. 스팟의 유효 범위 안 글·댓글과 `congestion_signal_judgments` 를 조회한다
+  3. AI 에 HTTP 로 보낸다(아래 계약). 응답은 스팟 결과와 새 판정
+  4. 새 판정을 `congestion_signal_judgments` 에 넣는다(유일 키, 있으면 무시)
+  5. `congestion_scores` 를 `calculated_at < as_of` 조건으로 갱신한다
+  6. 상태가 바뀌었으면 커밋 뒤 `congestion.updated` 에 결과를 발행한다
+- **기록** (`CongestionHistoryConsumer`, worker):
+  1. Redis 최신값을 갱신한다
+  2. MongoDB 이력에 틱 문서를 넣는다. (`spot_id`, `calculated_at`) 유일
+- **실패**: AI 연결 실패·5xx·시간 초과는 재시도 토픽 3회 뒤 DLT. 형식 오류는 바로 DLT. 그 스팟은 직전 값을 유지하고 다음 글이 오면 다시 분석된다
+
+- 엔드포인트가 아니지만 명세에 적는 이유 — 클라이언트가 관측하는 변화다. 글을 쓰면 최소 간격 뒤 지도의 핀이 바뀐다.
+
+---
+
+#### 분석 안전망 (배치)
+
+- **트리거**: 스케줄러 (하루 1회, `CongestionSweepScheduler`, worker 에서만)
+- **대상**: 유효 범위 안에 글이 있는데 `calculated_at` 이 그보다 오래된 스팟
+- **처리 로직**: 스팟마다 `congestion.analysis.request` 에 한 건 발행. 정상이라면 대상이 0건이다
+
+---
+
+### AI 연동 계약
+
+Spring 이 스팟 하나의 스냅샷을 보내고 AI 가 결과를 돌려준다. AI 는 상태를 갖지 않는다.
+
+- **요청** `POST /congestion-analyses`
+
+| 필드 | 뜻 |
+| --- | --- |
+| `spot_id`, `as_of` | 스팟과 기준 시각 |
+| `spot` | 이름, 종류 |
+| `posts[]` | 유효 범위 안 글. `post_id`, `author_key`, `created_at`, `content`, `comments[]`(같은 필드 + `comment_id`) |
+| `judgments[]` | 이미 판정된 글의 판정. AI 는 여기 없는 글만 LLM 에 넣는다 |
+| `rules` | 유효 범위, 최근성 가중치 구간, 사고·지연 확정 건수 |
+
+- **응답**
+
+| 필드 | 뜻 |
+| --- | --- |
+| `result` | `status`, `score`, `cause_code`, `cause_summary`, `report_count`, `last_reported_at` |
+| `new_judgments[]` | 새로 판정한 글. `post_id`, `comment_id`, `relevant`, `level`, `cause_code`, `cause_summary` |
+
+- **집계 규칙** (AI 가 `rules` 로 계산):
+
+| 단계 | 계산 |
+| --- | --- |
+| 유효한 글 | 유효 범위 안이고 관련 있음으로 판정된 글. 같은 작성자는 최신 한 건 |
+| 점수 | 단계별 기준 점수(원활 20, 혼잡 40, 붐빔 70)에 최근성 가중치(3분 미만 1.0, 6분 미만 0.7, 10분 미만 0.4, 그 이상 0.1)를 곱한 평균 |
+| 상태 | 점수 구간으로 원활·혼잡·붐빔. 사고 글 3건 이상이면 사고, 지연 글 기준 수 이상이면 지연. 겹치면 사고 > 붐빔 > 지연 > 혼잡 > 원활 |
+| 대표 원인 | 최종 상태의 근거 글 중 가장 최근 것의 원인. 40자 |
+| 검증 필요 | 유효한 글이 없거나 기준 수 미만. 상태를 비운다 |
+
+---
+
+## 기술 스택 (Technology Stack)
+
+- **Backend**: Java 25 / Spring Boot. 같은 jar 를 `APP_ROLE` 로 rest · websocket · worker 로 나눠 띄운다
+- **Database**: MySQL 8 — 정본. `POINT SRID 4326` 공간 인덱스로 글을 스팟에 맨다
+- **History**: MongoDB 시계열 컬렉션 — 이력
+- **Cache**: Redis — 스팟별 최신값
+- **Messaging**: Kafka — 글 바뀜(사실), 혼잡도 분석 요청, 혼잡도 바뀜(사실). Spring Kafka `@KafkaListener`, `@RetryableTopic`
+- **Scheduler**: Spring `@Scheduled` — 분석 안전망 (worker 에서만)
+- **외부 연동**: AI 서버 `POST /congestion-analyses` (FastAPI)
