@@ -118,15 +118,64 @@ AI 는 DB 를 보지 않으므로 분석에 필요한 글은 전부 요청 메�
 
 혼잡도 데이터는 MongoDB 컬렉션 세 개에 둔다. MySQL 에는 혼잡도 테이블이 없다.
 
-| 컬렉션 | 문서 하나 | 인덱스 |
-| --- | --- | --- |
-| `spots` | 스팟 하나. `type`(ROUTE · STATION), `name`, `location`(GeoJSON 좌표), 최신값 `status`, `score`, `cause_code`, `cause_summary`, `report_count`, `last_reported_at`, `calculated_at` | `location` 2dsphere |
-| `signals` | 글 또는 댓글 하나. `post_id`, `comment_id`(원글이면 null), `spot_id`, `author_key`, `created_at`, `content`, 판정 `relevant`, `level`, `cause_code`, `cause_summary`(판정 전엔 없음) | (`post_id`, `comment_id`) 유일, (`spot_id`, `created_at`) |
-| `congestion_history` | 상태가 바뀐 틱 하나 | 시계열 컬렉션. metaField `spot_id`, timeField `calculated_at` |
+#### `spots` — 스팟과 최신값
 
-- `status` 는 `SMOOTH`, `CONGESTED`, `CROWDED`, `DELAYED`, `ACCIDENT` 다섯 가지다.
-- `score` 는 0~100. 원활 0~40, 혼잡 41~70, 붐빔 71~100.
-- 글은 반경 안 가장 가까운 스팟에 맨다. 반경 밖이면 적재하지 않는다. 댓글은 부모 글의 스팟을 따른다.
+스팟 하나가 문서 하나다. 지도에 보일 최신 혼잡 상태를 같은 문서에 둔다.
+
+| 필드 | 타입 | 뜻 |
+| --- | --- | --- |
+| `_id` | Long | 스팟 ID |
+| `type` | String | `ROUTE`(노선) · `STATION`(정류장) |
+| `name` | String | 노선명 또는 정류장명 |
+| `location` | GeoJSON Point | 좌표 |
+| `status` | String | 최신 혼잡 상태. `SMOOTH` · `CONGESTED` · `CROWDED` · `DELAYED` · `ACCIDENT`. 분석 전이나 검증 필요면 없음 |
+| `score` | Int | 0~100. 원활 0~40, 혼잡 41~70, 붐빔 71~100 |
+| `cause_code` | String | 대표 원인. `ACCIDENT` · `DELAY` · `QUEUE` · `EVENT` · `TRAFFIC` 또는 없음 |
+| `cause_summary` | String | 대표 원인 문장. 40자 이내 |
+| `report_count` | Int | 근거 글 수 |
+| `last_reported_at` | Date | 마지막 근거 글 시각. 여기에 유효 범위를 더한 시점이 지나면 표시를 내린다 |
+| `calculated_at` | Date | 마지막으로 반영한 분석의 `as_of`. 오래된 결과를 거르는 기준 |
+
+- **인덱스**: `location` 2dsphere. 글을 쓸 때 가장 가까운 스팟을 찾는 데 쓴다
+
+#### `signals` — 글·댓글 사본과 판정
+
+글이나 댓글 하나가 문서 하나다. AI 판정은 같은 문서에 붙는다.
+
+| 필드 | 타입 | 뜻 |
+| --- | --- | --- |
+| `post_id` | Long | 게시글 ID |
+| `comment_id` | Long | 댓글 ID. 원글이면 null |
+| `spot_id` | Long | 매인 스팟 |
+| `author_key` | String | 작성자 구분 키 |
+| `created_at` | Date | 최초 작성 시각 |
+| `content` | String | 본문 사본. 500자 이내 |
+| `relevant` | Boolean | 혼잡과 관련 있는 글인지. 판정 전엔 없음 |
+| `level` | String | `LOW` · `MEDIUM` · `HIGH`. 판정 전엔 없음 |
+| `cause_code` | String | 원인 코드. 판정 전이거나 원인이 없으면 없음 |
+| `cause_summary` | String | 원인 문장. 판정 전이거나 원인이 없으면 없음 |
+
+- **인덱스**: (`post_id`, `comment_id`) 유일. 같은 글이 두 번 들어가지 않게 한다
+- **인덱스**: (`spot_id`, `created_at`). 스팟의 유효 범위 안 글을 모을 때 쓴다
+- 글은 반경 안 가장 가까운 스팟에 맨다. 반경 밖이면 넣지 않는다. 댓글은 부모 글의 스팟을 따른다
+
+#### `congestion_history` — 이력
+
+상태가 바뀐 분석 하나가 문서 하나다. 추가만 하고 고치지 않는다.
+
+| 필드 | 타입 | 뜻 |
+| --- | --- | --- |
+| `spot_id` | Long | 스팟 ID. 시계열 컬렉션의 metaField |
+| `calculated_at` | Date | 분석의 `as_of`. 시계열 컬렉션의 timeField |
+| `status`, `score` | String, Int | 그때의 상태와 점수 |
+| `cause` | Object | `code`, `summary` |
+| `report_count` | Int | 근거 글 수 |
+| `last_reported_at` | Date | 마지막 근거 글 시각 |
+| `rules` | Object | 그때 적용한 집계 규칙(유효 범위, 가중치) |
+| `evidence` | Array | 근거 글과 판정 목록. 처음엔 비워 둔다 |
+
+- **종류**: 시계열 컬렉션. 보존은 TTL
+- **중복**: 시계열 컬렉션은 유일 인덱스를 만들 수 없다. 같은 분석이 한 번 더 들어가면 읽을 때 (`spot_id`, `calculated_at`) 로 거른다
 
 <br />
 
