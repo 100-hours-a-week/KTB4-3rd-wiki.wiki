@@ -149,6 +149,7 @@ flowchart TB
 | `report_count` | Int | 집계에 반영된 제보자 수 |
 | `calculated_at` | Date | 마지막으로 반영한 구간의 끝(`window_end`). 오래된 결과를 거르는 기준 |
 | `valid_until` | Date | 표시 기한. 다음 구간이 끝나는 시각. 지나면 표시를 내린다 |
+| `pending_window_end` | Date | 분석 요청을 보낸 마지막 구간의 끝. 이 값이 `calculated_at` 보다 크면 결과를 기다리는 중(분석 중)이다 |
 
 - **인덱스**: `location` 2dsphere. 글을 쓸 때 가장 가까운 스팟을 찾는 데 쓴다
 - **인덱스**: `last_signal_at`. 구간에 글이 있는 스팟을 고르는 데 쓴다
@@ -355,6 +356,7 @@ AI 결과의 모양은 협의하면서 "점수와 원인 하나"에서 "혼잡 �
 | `cause_summary` | 대표 원인 문장 또는 `null`. 만드는 방식은 협의 중 |
 | `report_count` | 제보자 수 |
 | `window_end` | 몇 시 기준 결과인지 |
+| `analyzing` | 분석 중이면 `true`. 이때 `status`, `cause_*` 는 직전 결과이고 웹은 "혼잡 원인 분석 중"을 그린다 |
 
 - **구현 상세**:
   - **클래스 배치**:
@@ -369,7 +371,8 @@ AI 결과의 모양은 협의하면서 "점수와 원인 하나"에서 "혼잡 �
     1. Redis 에서 스팟 하나를 읽는다. 없으면 MongoDB `spots`
     2. 스팟이 없으면 `404`
     3. `valid_until` 이 지났으면 `status`, `cause_*` 를 `null` 로. 웹은 "혼잡 원인 정보 없음"을 그린다
-    4. `200 + data`
+    4. `pending_window_end > calculated_at` 이면 `analyzing = true`
+    5. `200 + data`
 
 ---
 
@@ -391,7 +394,7 @@ AI 결과의 모양은 협의하면서 "점수와 원인 하나"에서 "혼잡 �
 - **처리 로직**:
   1. `congestion_jobs` 에서 마지막으로 보낸 구간 끝을 읽고, 그 뒤로 끝난 구간을 차례로 처리한다. 갱신은 조건부라 worker 여러 대 중 한 대만 그 구간을 맡는다
   2. 구간 글·댓글을 스팟별로 모은다. 구간보다 오래된 원글에 구간 안 댓글이 달렸으면 그 원글을 `context_only: true` 로 함께 담는다
-  3. 스팟마다 `congestion.analysis.request` 에 한 건 발행한다(아래 계약)
+  3. 스팟마다 `congestion.analysis.request` 에 한 건 발행하고, 그 스팟의 `pending_window_end` 를 이 구간 끝으로 적는다
   4. `congestion_jobs` 의 마지막 구간 끝을 갱신한다
 - **유예**: 구간 끝 직전에 쓴 글이 적재되기까지 기다린다. 구간은 글의 작성 시각으로 자르므로 늦게 적재된 글도 제 구간에 들어간다
 - **목표**: 10분 구간에서 30초 안에 끝낸다. 배치가 늦으면 AI 가 다음 구간 전까지 쓸 시간이 줄어든다
@@ -412,7 +415,7 @@ AI 결과의 모양은 협의하면서 "점수와 원인 하나"에서 "혼잡 �
   1. `spots` 의 현재 최신값을 읽는다. `window_end` 가 `calculated_at` 보다 오래됐으면 버린다. 같으면 이미 반영된 결과이니 Redis 만 다시 쓰고 끝낸다
   2. 결과를 화면 상태로 매핑한다(아래 AI 연동 계약)
   3. 화면 상태가 바뀌었으면 `congestion_history` 에 문서를 넣는다
-  4. `spots` 최신값을 `calculated_at < window_end` 조건으로 갱신한다. `valid_until` 은 다음 구간 끝
+  4. `spots` 최신값을 `calculated_at < window_end` 조건으로 갱신한다. `valid_until` 은 다음 구간 끝. `calculated_at` 이 `pending_window_end` 를 따라잡으므로 분석 중이 풀린다
   5. Redis 최신값을 갱신한다
 - **이 순서인 이유**: 최신값을 먼저 갱신하고 이력을 쓰기 전에 죽으면, 다시 시도할 때 1번에서 이미 반영된 결과로 보여 그 기록이 이력에서 빠진다. 이력을 먼저 쓰면 다시 시도할 때 이력이 한 번 더 들어갈 뿐이고 읽을 때 거른다
 - **실패**:
