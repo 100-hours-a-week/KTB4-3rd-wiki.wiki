@@ -129,7 +129,7 @@ AI 는 DB 를 보지 않으므로 분석에 필요한 글은 전부 요청 메�
 | `name` | String | 노선명 또는 정류장명 |
 | `location` | GeoJSON Point | 좌표 |
 | `status` | String | 최신 혼잡 상태. `SMOOTH` · `CONGESTED` · `CROWDED` · `DELAYED` · `ACCIDENT`. 분석 전이나 검증 필요면 없음 |
-| `score` | Int | 0~100. 원활 0~40, 혼잡 41~70, 붐빔 71~100 |
+| `score` | Int | 0~100. 원활 0 ~ 40, 혼잡 41 ~ 70, 붐빔 71 ~ 100 |
 | `cause_code` | String | 대표 원인. `ACCIDENT` · `DELAY` · `QUEUE` · `EVENT` · `TRAFFIC` 또는 없음 |
 | `cause_summary` | String | 대표 원인 문장. 40자 이내 |
 | `report_count` | Int | 근거 글 수 |
@@ -137,6 +137,8 @@ AI 는 DB 를 보지 않으므로 분석에 필요한 글은 전부 요청 메�
 | `calculated_at` | Date | 마지막으로 반영한 분석의 `as_of`. 오래된 결과를 거르는 기준 |
 
 - **인덱스**: `location` 2dsphere. 글을 쓸 때 가장 가까운 스팟을 찾는 데 쓴다
+
+<br />
 
 #### `signals` — 글·댓글 사본과 판정
 
@@ -158,6 +160,8 @@ AI 는 DB 를 보지 않으므로 분석에 필요한 글은 전부 요청 메�
 - **인덱스**: (`post_id`, `comment_id`) 유일. 같은 글이 두 번 들어가지 않게 한다
 - **인덱스**: (`spot_id`, `created_at`). 스팟의 유효 범위 안 글을 모을 때 쓴다
 - 글은 반경 안 가장 가까운 스팟에 맨다. 반경 밖이면 넣지 않는다. 댓글은 부모 글의 스팟을 따른다
+
+<br />
 
 #### `congestion_history` — 이력
 
@@ -205,6 +209,8 @@ AI 는 DB 를 보지 않으므로 분석에 필요한 글은 전부 요청 메�
   "evidence": []
 }
 ```
+
+<br />
 
 ### API 명세 (API Specifications)
 
