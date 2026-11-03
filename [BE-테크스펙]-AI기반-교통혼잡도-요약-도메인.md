@@ -147,7 +147,7 @@ flowchart TB
 | `causes` | Array | 원인 코드별 제보자 수 |
 | `summary` | String | AI 가 낸 요약 문장 |
 | `report_count` | Int | 집계에 반영된 제보자 수 |
-| `calculated_at` | Date | 마지막으로 반영한 구간의 끝(`window_end`). 오래된 결과를 거르는 기준 |
+| `calculated_at` | Date | 마지막으로 처리한 구간의 끝(`window_end`). 분석에 실패한 구간도 포함한다. 오래된 결과를 거르는 기준 |
 | `valid_until` | Date | 표시 기한. 다음 구간이 끝나는 시각. 지나면 표시를 내린다 |
 | `pending_window_end` | Date | 분석 요청을 보낸 마지막 구간의 끝. 이 값이 `calculated_at` 보다 크면 결과를 기다리는 중(분석 중)이다 |
 
@@ -413,10 +413,11 @@ AI 결과의 모양은 협의하면서 "점수와 원인 하나"에서 "혼잡 �
 - **트리거**: `congestion.analysis.result`(키 = `spot_id`). AI 서버가 발행한다
 - **처리 로직** (`CongestionResultConsumer`, worker):
   1. `spots` 의 현재 최신값을 읽는다. `window_end` 가 `calculated_at` 보다 오래됐으면 버린다. 같으면 이미 반영된 결과이니 Redis 만 다시 쓰고 끝낸다
-  2. 결과를 화면 상태로 매핑한다(아래 AI 연동 계약)
-  3. 화면 상태가 바뀌었으면 `congestion_history` 에 문서를 넣는다
-  4. `spots` 최신값을 `calculated_at < window_end` 조건으로 갱신한다. `valid_until` 은 다음 구간 끝. `calculated_at` 이 `pending_window_end` 를 따라잡으므로 분석 중이 풀린다
-  5. Redis 최신값을 갱신한다
+  2. 분석 실패(`FAILED`)면 최신값은 그대로 두고 `calculated_at` 만 `window_end` 로 올린다. 직전 결과는 `valid_until` 까지 보이고 분석 중은 풀린다
+  3. 결과를 화면 상태로 매핑한다(아래 AI 연동 계약)
+  4. 화면 상태가 바뀌었으면 `congestion_history` 에 문서를 넣는다
+  5. `spots` 최신값을 `calculated_at < window_end` 조건으로 갱신한다. `valid_until` 은 다음 구간 끝. `calculated_at` 이 `pending_window_end` 를 따라잡으므로 분석 중이 풀린다
+  6. Redis 최신값을 갱신한다
 - **이 순서인 이유**: 최신값을 먼저 갱신하고 이력을 쓰기 전에 죽으면, 다시 시도할 때 1번에서 이미 반영된 결과로 보여 그 기록이 이력에서 빠진다. 이력을 먼저 쓰면 다시 시도할 때 이력이 한 번 더 들어갈 뿐이고 읽을 때 거른다
 - **실패**:
 
@@ -444,7 +445,7 @@ Spring 이 구간 끝마다 스팟 하나를 메시지 하나로 요청 토픽�
 | `congestion.analysis.request` | `spot_id` | worker 구간 끝 스케줄러 | AI 서버 |
 | `congestion.analysis.result` | `spot_id` | AI 서버 | worker 결과 소비자 |
 
-두 메시지 모두 `event_id`, `schema_version` 을 넣고 헤더에 `trace_id` 를 싣는다. 요청 토픽의 파티션 수가 AI 가 동시에 처리하는 스팟 수다. AI 는 한 구간의 요청을 다음 구간 요청이 오기 전에 다 처리해야 한다.
+두 메시지 모두 다른 토픽과 같은 공통 봉투(`event_id`, `event_type`, `schema_version`, `occurred_at`, `data`)로 감싸고 헤더에 `trace_id` 를 싣는다. AI 분석 함수는 봉투를 모른다. AI 저장소의 Kafka 연결부(BE 담당)가 요청 봉투를 풀어 `data` 에 `event_id`, `schema_version` 을 더해 넘기고, 결과는 봉투로 감싸 발행한다. 직접 호출 API 는 봉투 없이 `data` 와 같은 모양을 쓴다. 요청 토픽의 파티션 수가 AI 가 동시에 처리하는 스팟 수다. AI 는 한 구간의 요청을 다음 구간 요청이 오기 전에 다 처리해야 한다.
 
 - **요청 메시지**
 
@@ -459,20 +460,24 @@ Spring 이 구간 끝마다 스팟 하나를 메시지 하나로 요청 토픽�
 ```json
 {
   "event_id": "c1f0...",
+  "event_type": "congestion.analysis.requested",
   "schema_version": 1,
-  "window_end": "2026-10-13T18:00:00+09:00",
-  "spot_id": 101,
-  "post_bundles": [
-    {
-      "post_id": 20481,
-      "title": "지금 잠실역 행사 인파 많아요",
-      "content": "지금 잠실역에 있는데 행사 때문에 사람이 너무 많아서 못 움직여요.",
-      "author_key": "h_8f2c...",
-      "created_at": "2026-10-13T17:53:00+09:00",
-      "context_only": false,
-      "comments": []
-    }
-  ]
+  "occurred_at": "2026-10-13T18:00:30+09:00",
+  "data": {
+    "window_end": "2026-10-13T18:00:00+09:00",
+    "spot_id": 101,
+    "post_bundles": [
+      {
+        "post_id": 20481,
+        "title": "지금 잠실역 행사 인파 많아요",
+        "content": "지금 잠실역에 있는데 행사 때문에 사람이 너무 많아서 못 움직여요.",
+        "author_key": "h_8f2c...",
+        "created_at": "2026-10-13T17:53:00+09:00",
+        "context_only": false,
+        "comments": []
+      }
+    ]
+  }
 }
 ```
 
@@ -482,23 +487,27 @@ Spring 이 구간 끝마다 스팟 하나를 메시지 하나로 요청 토픽�
 | --- | --- |
 | `spot_id`, `window_end` | 요청에서 그대로 |
 | `analysis_status` | `SUCCESS` 또는 `FAILED` |
-| `result` | `congestion_level`, `report_count`, `causes[]`(`cause_code`, `report_count`), `summary`. 실패면 `null` |
+| `result` | `congestion_level`, `report_count`, `causes[]`(`cause_code`, `report_count`), `summary`. 실패면 `null`. `cause_code` 는 `RUSH_HOUR` · `EVENT` · `ACCIDENT` · `SERVICE_ISSUE`(고장 · 운행 중단) · `DELAY_ISSUE`(그 밖의 지연 · 정체 · 통제) 5개 |
 | `analyzed_at` | 분석을 끝낸 시각 |
 
 ```json
 {
   "event_id": "7d2a...",
+  "event_type": "congestion.analysis.completed",
   "schema_version": 1,
-  "window_end": "2026-10-13T18:00:00+09:00",
-  "spot_id": 101,
-  "analysis_status": "SUCCESS",
-  "result": {
-    "congestion_level": "HIGH",
-    "report_count": 2,
-    "causes": [{ "cause_code": "EVENT", "report_count": 1 }],
-    "summary": "제보 기준 혼잡도는 매우 혼잡이며, 혼잡 제보자는 2명입니다."
-  },
-  "analyzed_at": "2026-10-13T18:00:41+09:00"
+  "occurred_at": "2026-10-13T18:00:41+09:00",
+  "data": {
+    "window_end": "2026-10-13T18:00:00+09:00",
+    "spot_id": 101,
+    "analysis_status": "SUCCESS",
+    "result": {
+      "congestion_level": "HIGH",
+      "report_count": 2,
+      "causes": [{ "cause_code": "EVENT", "report_count": 1 }],
+      "summary": "제보 기준 혼잡도는 매우 혼잡이며, 혼잡 제보자는 2명입니다."
+    },
+    "analyzed_at": "2026-10-13T18:00:41+09:00"
+  }
 }
 ```
 
@@ -509,9 +518,10 @@ Spring 이 구간 끝마다 스팟 하나를 메시지 하나로 요청 토픽�
 | 조건 | 화면 상태 |
 | --- | --- |
 | `causes` 에 `ACCIDENT` 제보자 3명 이상 | 사고 (`ACCIDENT`) |
-| `causes` 에 `DELAY` 또는 `SERVICE_DISRUPTION` 제보자가 기준 수 이상 | 지연 (`DELAYED`) |
-| 그 외 `HIGH` / `MEDIUM` / `LOW` | 붐빔 (`CROWDED`) / 혼잡 (`CONGESTED`) / 원활 (`SMOOTH`) |
-| `UNKNOWN` | 검증 필요. 상태를 비우고 핀을 그리지 않는다 |
+| `HIGH` | 붐빔 (`CROWDED`) |
+| `causes` 에 `SERVICE_ISSUE` 또는 `DELAY_ISSUE` 제보자가 기준 수 이상 | 지연 (`DELAYED`) |
+| 그 외 `MEDIUM` / `LOW` | 혼잡 (`CONGESTED`) / 원활 (`SMOOTH`) |
+| 그 외 `UNKNOWN` | 검증 필요. 상태를 비우고 핀을 그리지 않는다 |
 
 - **협의 중**: 출퇴근 시간대, 지연 확정 기준 수, 점수(0 ~ 100) 제공 여부, 대표 원인 문장 만드는 방식, 스팟당 원글 50개 한도, `author_key` 가명 방식
 
