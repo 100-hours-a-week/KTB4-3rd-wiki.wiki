@@ -149,7 +149,7 @@ flowchart TB
 | `report_count` | Int | 집계에 반영된 제보자 수 |
 | `calculated_at` | Date | 마지막으로 처리한 구간의 끝(`window_end`). 분석에 실패한 구간도 포함한다. 오래된 결과를 거르는 기준 |
 | `valid_until` | Date | 표시 기한. 다음 구간이 끝나는 시각. 지나면 표시를 내린다 |
-| `pending_window_end` | Date | 분석 요청을 보낸 마지막 구간의 끝. 이 값이 `calculated_at` 보다 크면 결과를 기다리는 중(분석 중)이다 |
+| `pending_window_end` | Date | 분석 요청을 보낸 마지막 구간의 끝. 이 값이 `calculated_at` 보다 크고 그 다음 구간이 아직 끝나지 않았으면 결과를 기다리는 중(분석 중)이다. 기한은 저장하지 않고 조회 때 구간 계산으로 구한다 |
 
 - **인덱스**: `location` 2dsphere. 글을 쓸 때 가장 가까운 스팟을 찾는 데 쓴다
 - **인덱스**: `last_signal_at`. 구간에 글이 있는 스팟을 고르는 데 쓴다
@@ -371,7 +371,7 @@ AI 결과의 모양은 협의하면서 "점수와 원인 하나"에서 "혼잡 �
     1. Redis 에서 스팟 하나를 읽는다. 없으면 MongoDB `spots`
     2. 스팟이 없으면 `404`
     3. `valid_until` 이 지났으면 `status`, `cause_*` 를 `null` 로. 웹은 "혼잡 원인 정보 없음"을 그린다
-    4. `pending_window_end > calculated_at` 이면 `analyzing = true`
+    4. `pending_window_end > calculated_at` 이고 지금이 `pending_window_end` 다음 구간의 끝 전이면 `analyzing = true`. 결과가 끝내 오지 않아도 다음 구간이 끝나면 분석 중이 풀린다
     5. `200 + data`
 
 ---
@@ -392,10 +392,11 @@ AI 결과의 모양은 협의하면서 "점수와 원인 하나"에서 "혼잡 �
 - **트리거**: 스케줄러 (`CongestionWindowScheduler`, worker 에서만). 구간이 끝나고 유예 30초 뒤
 - **대상**: 방금 끝난 구간에 글이 있는 스팟. `spots.last_signal_at` 이 구간 시작 이후인 스팟
 - **처리 로직**:
-  1. `congestion_jobs` 에서 마지막으로 보낸 구간 끝을 읽고, 그 뒤로 끝난 구간을 차례로 처리한다. 갱신은 조건부라 worker 여러 대 중 한 대만 그 구간을 맡는다
-  2. 구간 글·댓글을 스팟별로 모은다. 구간보다 오래된 원글에 구간 안 댓글이 달렸으면 그 원글을 `context_only: true` 로 함께 담는다
-  3. 스팟마다 `congestion.analysis.request` 에 한 건 발행하고, 그 스팟의 `pending_window_end` 를 이 구간 끝으로 적는다
-  4. `congestion_jobs` 의 마지막 구간 끝을 갱신한다
+  1. `congestion_jobs` 에서 마지막으로 보낸 구간 끝을 읽고, 그 뒤로 끝난 구간을 차례로 처리한다
+  2. 구간마다 `congestion_jobs` 의 마지막 구간 끝을 먼저 이 구간 끝으로 갱신한다. 갱신은 조건부라 worker 여러 대 중 갱신에 성공한 한 대만 그 구간을 맡는다
+  3. 구간 글·댓글을 스팟별로 모은다. 구간보다 오래된 원글에 구간 안 댓글이 달렸으면 그 원글을 `context_only: true` 로 함께 담는다
+  4. 스팟마다 `congestion.analysis.request` 에 한 건 발행하고, 발행에 성공한 스팟의 `pending_window_end` 를 이 구간 끝으로 적는다
+- **기록을 먼저 하는 이유**: 구간을 맡을 worker 를 한 대로 정하려면 발행 전에 기록해야 한다. 그래서 발행이 실패하면 그 스팟의 그 구간은 다시 보내지 않고 ERROR 로그만 남긴다. 다음 구간에 글이 있으면 다시 분석된다
 - **유예**: 구간 끝 직전에 쓴 글이 적재되기까지 기다린다. 구간은 글의 작성 시각으로 자르므로 늦게 적재된 글도 제 구간에 들어간다
 - **목표**: 10분 구간에서 30초 안에 끝낸다. 배치가 늦으면 AI 가 다음 구간 전까지 쓸 시간이 줄어든다
 - **고도화 후보** (스팟이 수천 개일 때, 측정으로 비교):
