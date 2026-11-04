@@ -149,6 +149,7 @@ flowchart TB
 | `report_count` | Int | 집계에 반영된 제보자 수 |
 | `calculated_at` | Date | 마지막으로 처리한 구간의 끝(`window_end`). 분석에 실패한 구간도 포함한다. 오래된 결과를 거르는 기준 |
 | `valid_until` | Date | 표시 기한. `window_end` 에서 두 구간 뒤 시각(07:10 결과면 07:30). 다음 구간 결과를 기다리는 동안에도 직전 결과를 보여 주고, 지나면 표시를 내린다 |
+| `result_window_end` | Date | 결과를 반영한 구간의 끝. 분석 실패에는 바뀌지 않는다. 핀 상세의 `window_end`(몇 시 기준) |
 | `pending_window_end` | Date | 분석 요청을 보낸 마지막 구간의 끝. 이 값이 `calculated_at` 보다 크고 그 다음 구간이 아직 끝나지 않았으면 결과를 기다리는 중(분석 중)이다. 기한은 저장하지 않고 조회 때 구간 계산으로 구한다 |
 
 - **인덱스**: `location` 2dsphere. 글을 쓸 때 가장 가까운 스팟을 찾는 데 쓴다
@@ -350,13 +351,28 @@ AI 결과의 모양은 협의하면서 "점수와 원인 하나"에서 "혼잡 �
 
 | 필드 | 뜻 |
 | --- | --- |
-| `spot_id`, `name`, `type` | 스팟 |
+| `id`, `type`, `name`, `lat`, `lng` | 스팟. 목록 조회의 핀 한 개와 같은 값 |
 | `status` | 화면 상태. 상태가 없으면 `null` |
-| `cause_code` | 대표 원인 코드. 제보자가 가장 많은 원인 또는 `null` |
-| `cause_summary` | 대표 원인 문장 또는 `null`. 만드는 방식은 협의 중 |
-| `report_count` | 제보자 수 |
-| `window_end` | 몇 시 기준 결과인지 |
-| `analyzing` | 분석 중이면 `true`. 이때 `status`, `cause_*` 는 직전 결과이고 웹은 "혼잡 원인 분석 중"을 그린다 |
+| `window_end` | 몇 시 기준 결과인지. `result_window_end` 라서 분석에 실패해도 마지막 결과의 구간 끝이다 |
+| `reason` | 대표 원인 문장(AI 요약). 원인이 없거나 원활(`SMOOTH`)이면 `null` |
+| `analyzing` | 분석 중이면 `true`. 이때 `status`, `reason` 은 직전 결과이고 웹은 "혼잡 원인 분석 중"을 그린다 |
+
+| `message` | 언제 |
+| --- | --- |
+| 혼잡 원인 분석 중 | `analyzing = true`. 원인 없음과 겹치면 이쪽이 먼저 |
+| 혼잡 원인 정보 없음 | `reason = null` |
+| 조회에 성공했습니다 | 그 밖 |
+
+```json
+{
+  "message": "조회에 성공했습니다",
+  "data": {
+    "id": 101, "type": "STATION", "name": "판교역", "lat": 37.3948, "lng": 127.1112,
+    "status": "CONGESTED", "window_end": "2026-11-04T23:00:00",
+    "reason": "출퇴근하는 사람이 많아요.", "analyzing": false
+  }
+}
+```
 
 - **구현 상세**:
   - **클래스 배치**:
@@ -369,10 +385,11 @@ AI 결과의 모양은 협의하면서 "점수와 원인 하나"에서 "혼잡 �
 
   - **처리 로직**:
     1. Redis 에서 스팟 하나를 읽는다. 없으면 MongoDB `spots`
-    2. 스팟이 없으면 `404`
-    3. `valid_until` 이 지났으면 `status`, `cause_*` 를 `null` 로. 웹은 "혼잡 원인 정보 없음"을 그린다
-    4. `pending_window_end > calculated_at` 이고 지금이 `pending_window_end` 다음 구간의 끝 전이면 `analyzing = true`. 결과가 끝내 오지 않아도 다음 구간이 끝나면 분석 중이 풀린다
-    5. `200 + data`
+    2. 스팟이 없으면 `404` `NOT_FOUND` "정보를 불러오지 못했어요"
+    3. `valid_until` 이 지났으면 `status`, `reason`, `window_end` 를 `null` 로. 웹은 "혼잡 원인 정보 없음"을 그린다
+    4. 원인(`causes`)이 없거나 원활이면 `reason` 은 `null`. 원인이 없을 때 AI 요약은 "제보한 사람은 N명이에요."라서 원인 문장으로 쓰지 않는다
+    5. `pending_window_end > calculated_at` 이고 지금이 `pending_window_end` 다음 구간의 끝 전이면 `analyzing = true`. 결과가 끝내 오지 않아도 다음 구간이 끝나면 분석 중이 풀린다
+    6. `200 + data`. `message` 는 위 표대로
 
 ---
 
