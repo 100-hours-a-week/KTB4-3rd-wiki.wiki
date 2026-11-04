@@ -148,7 +148,7 @@ flowchart TB
 | `summary` | String | AI 가 낸 요약 문장 |
 | `report_count` | Int | 집계에 반영된 제보자 수 |
 | `calculated_at` | Date | 마지막으로 처리한 구간의 끝(`window_end`). 분석에 실패한 구간도 포함한다. 오래된 결과를 거르는 기준 |
-| `valid_until` | Date | 표시 기한. 다음 구간이 끝나는 시각. 지나면 표시를 내린다 |
+| `valid_until` | Date | 표시 기한. `window_end` 에서 두 구간 뒤 시각(07:10 결과면 07:30). 다음 구간 결과를 기다리는 동안에도 직전 결과를 보여 주고, 지나면 표시를 내린다 |
 | `pending_window_end` | Date | 분석 요청을 보낸 마지막 구간의 끝. 이 값이 `calculated_at` 보다 크고 그 다음 구간이 아직 끝나지 않았으면 결과를 기다리는 중(분석 중)이다. 기한은 저장하지 않고 조회 때 구간 계산으로 구한다 |
 
 - **인덱스**: `location` 2dsphere. 글을 쓸 때 가장 가까운 스팟을 찾는 데 쓴다
@@ -417,7 +417,7 @@ AI 결과의 모양은 협의하면서 "점수와 원인 하나"에서 "혼잡 �
   2. 분석 실패(`FAILED`)면 최신값은 그대로 두고 `calculated_at` 만 `window_end` 로 올린다. 직전 결과는 `valid_until` 까지 보이고 분석 중은 풀린다
   3. 결과를 화면 상태로 매핑한다(아래 AI 연동 계약)
   4. 화면 상태가 바뀌었으면 `congestion_history` 에 문서를 넣는다
-  5. `spots` 최신값을 `calculated_at < window_end` 조건으로 갱신한다. `valid_until` 은 다음 구간 끝. `calculated_at` 이 `pending_window_end` 를 따라잡으므로 분석 중이 풀린다
+  5. `spots` 최신값을 `calculated_at < window_end` 조건으로 갱신한다. `valid_until` 은 `window_end` 에서 두 구간 뒤(07:10 결과면 07:30). `calculated_at` 이 `pending_window_end` 를 따라잡으므로 분석 중이 풀린다
   6. Redis 최신값을 갱신한다
 - **이 순서인 이유**: 최신값을 먼저 갱신하고 이력을 쓰기 전에 죽으면, 다시 시도할 때 1번에서 이미 반영된 결과로 보여 그 기록이 이력에서 빠진다. 이력을 먼저 쓰면 다시 시도할 때 이력이 한 번 더 들어갈 뿐이고 읽을 때 거른다
 - **실패**:
