@@ -385,7 +385,7 @@ AI 결과의 모양은 협의하면서 "점수와 원인 하나"에서 "혼잡 �
 
   - **처리 로직**:
     1. Redis 에서 스팟 하나를 읽는다. 없으면 MongoDB `spots`
-    2. 스팟이 없으면 `404` `NOT_FOUND` "정보를 불러오지 못했어요"
+    2. 스팟이 없으면 `404` `SPOT_NOT_FOUND` "정보를 불러오지 못했어요"
     3. `valid_until` 이 지났으면 `status`, `reason`, `window_end` 를 `null` 로. 웹은 "혼잡 원인 정보 없음"을 그린다
     4. 원인(`causes`)이 없거나 원활이면 `reason` 은 `null`. 원인이 없을 때 AI 요약은 "제보한 사람은 N명이에요."라서 원인 문장으로 쓰지 않는다
     5. `pending_window_end > calculated_at` 이고 지금이 `pending_window_end` 다음 구간의 끝 전이면 `analyzing = true`. 결과가 끝내 오지 않아도 다음 구간이 끝나면 분석 중이 풀린다
