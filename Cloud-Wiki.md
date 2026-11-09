@@ -2,7 +2,7 @@
 
 - [1. EC2 + Docker Compose 기반 초기 배포 설계](Home#1-v1-인프라-설계와-컨테이너-환경-구축)
 
-  <details open>
+  <details>
   <summary>1단계 상세 문서</summary>
 
   - [1. 요구사항 및 목표](001-팀-운영-구조와-실행-제약-가정)
@@ -33,7 +33,7 @@
 
 - [5. Kubernetes 기반 운영 플랫폼 설계](V3-Kubernetes-기반-운영-플랫폼-설계)
 
-  <details open>
+  <details>
   <summary>5단계 상세 문서</summary>
 
   - [1. 서비스 및 조직 성장 규모 가정](V3-Kubernetes-기반-운영-플랫폼-설계#11-v3-mau-dau-성장)
