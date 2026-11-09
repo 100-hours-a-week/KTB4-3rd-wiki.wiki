@@ -2,7 +2,7 @@
 
 [1. EC2 + Docker Compose 기반 초기 배포 설계](1단계-초기-서비스-및-인프라-설계)
 
-  <details open>
+  <details>
   <summary>1단계 상세 문서</summary>
 
   - [1. 팀과 운영 제약](1단계-초기-서비스-및-인프라-설계#1-팀과-운영-제약)
@@ -36,16 +36,10 @@
 
 [5. Kubernetes 기반 운영 플랫폼 설계](%5B5단계%5D-Kubernetes-도입-조건)
 
-  <details open>
+  <details>
   <summary>5단계 상세 문서</summary>
 
   - [1. Kubernetes 도입 조건](%5B5단계%5D-Kubernetes-도입-조건)
-    - [1.1. 조직 규모의 성장](%5B5단계%5D-Kubernetes-도입-조건#11-조직-규모의-성장)
-    - [1.2. 신규 QA 환경 구성과 운영·관리 서버 증가](%5B5단계%5D-Kubernetes-도입-조건#12-신규-qa-환경-구성과-운영관리-서버-증가)
-    - [1.3. 결론: V3 쿠버네티스 도입 결정](%5B5단계%5D-Kubernetes-도입-조건#13-결론-v3-쿠버네티스-도입-결정)
   - [2. Kubernetes 운영 플랫폼 선정](%5B5단계%5D-Kubernetest-운영-플랫폼-선정)
-    - [2.1. 운영 요구 사항](%5B5단계%5D-Kubernetest-운영-플랫폼-선정#21-운영-요구-사항)
-    - [2.2. Kubernetes 운영 플랫폼: Amazon EKS 결정](%5B5단계%5D-Kubernetest-운영-플랫폼-선정#22-kubernetes-운영-플랫폼-amazon-eks-결정)
-    - [2.3. ECS·EKS 대비 비용·운영 부담](%5B5단계%5D-Kubernetest-운영-플랫폼-선정#23-ecseks-대비-비용운영-부담)
 
   </details>
