@@ -151,6 +151,7 @@ flowchart TB
 | `valid_until` | Date | 표시 기한. `window_end` 에서 두 구간 뒤 시각(07:10 결과면 07:30). 다음 구간 결과를 기다리는 동안에도 직전 결과를 보여 주고, 지나면 표시를 내린다 |
 | `result_window_end` | Date | 결과를 반영한 구간의 끝. 분석 실패에는 바뀌지 않는다. 핀 상세의 `window_end`(몇 시 기준) |
 | `pending_window_end` | Date | 분석 요청을 보낸 마지막 구간의 끝. 이 값이 `calculated_at` 보다 크고 그 다음 구간이 아직 끝나지 않았으면 결과를 기다리는 중(분석 중)이다. 기한은 저장하지 않고 조회 때 구간 계산으로 구한다 |
+| `version` | Long | 분석 요청 · 결과 반영 · 실패 구간 넘기기마다 1씩 오른다. Redis 에는 이 값이 지금 값보다 작지 않을 때만 쓴다 |
 
 - **인덱스**: `location` 2dsphere. 글을 쓸 때 가장 가까운 스팟을 찾는 데 쓴다
 - **인덱스**: `last_signal_at`. 구간에 글이 있는 스팟을 고르는 데 쓴다
@@ -209,7 +210,7 @@ flowchart TB
 | 데이터 | 저장소 | 역할 |
 | --- | --- | --- |
 | 스팟, 글 사본, 최신값, 이력, 구간 기록 | MongoDB | 혼잡도는 커뮤니티 사실을 구독해 자기 데이터를 갖는다 |
-| 최신값 읽기 | Redis | 캐시. 결과 소비자가 갱신하고 조회 API 가 읽는다. 비어 있으면 MongoDB `spots` 에서 채운다 |
+| 최신값 읽기 | Redis | 캐시. 결과 소비자 · 분석 요청이 `version` 이 같거나 클 때만 쓰고, 조회 API 가 읽는다. 스팟 위치는 GEO 키에 함께 둔다. 다 채운 표시가 없으면 한 곳만 MongoDB `spots` 에서 다시 채운다 |
 | 커뮤니티 글·댓글 원본 | MySQL | 그대로 |
 
 #### MongoDB 를 고른 이유
@@ -327,14 +328,27 @@ AI 결과의 모양은 협의하면서 "점수와 원인 하나"에서 "혼잡 �
 | --- | --- |
 | `CongestionController` | `getSpots(CongestionSpotSearchRequest)` |
 | `CongestionQueryService` | `findSpotsInBounds(bounds)` |
-| `CongestionLatestCache` | `getAll()` |
-| `CongestionSpotRepository` (MongoDB) | `findAllLatest()` |
+| `CongestionLatestCache` | `findInBounds(viewport)` |
+| `CongestionCacheReloader` | `requestReload()` |
+| `SpotRepository` (MongoDB) | `findLatestInBounds(viewport)` · `findAllLatest()` |
 
   - **처리 로직**:
-    1. Redis 에서 스팟별 최신값 전체를 한 번에 읽는다. 비어 있으면 MongoDB `spots` 에서 읽어 채운다
-    2. 지도 범위 안에 있는 스팟만 고른다
-    3. `valid_until` 이 지난 스팟은 뺀다
+    1. Redis GEO 키 `congestion:spots:geo` 에서 화면 안 스팟 id 만 찾는다(`GEOSEARCH BYBOX`)
+    2. "다 채움" 표시 `congestion:spots:loaded` 가 있으면 그 id 들의 결과만 읽는다(`HMGET congestion:spots:latest`). 표시 확인과 결과 읽기는 Lua 스크립트 한 번이다
+    3. 지도 범위 안 · `valid_until` 안 · 상태 있는 스팟만 남긴다
     4. `200 + data: { spots: [...] }`
+  - **Redis 로 답하지 못할 때**:
+
+| 상황 | 처리 |
+| --- | --- |
+| 표시가 없거나 결과가 빠진 스팟이 있음 (배포 · Redis 재시작 뒤) | 다시 채우기를 요청만 하고, MongoDB `$geoWithin` 으로 화면 범위만 읽어 답한다 |
+| Redis 실패 · 시간 초과 | MongoDB 화면 범위로 답한다. 다시 채우기는 요청하지 않는다 |
+
+  - **다시 채우기**:
+    - `SET congestion:spots:reloading 1 NX EX 30` 에 성공한 한 곳만 한다. 서버가 여러 대여도 한 번이다
+    - 요청 밖 전용 스레드에서 MongoDB `spots` 중 결과 있는 스팟을 읽어 500개씩 쓴다. 실패한 묶음은 100 · 200 · 400ms 쉬고 3번까지 다시 쓴다
+    - 모든 묶음이 성공해야 표시를 남긴다. 끝내 실패하거나 서버가 죽으면 잠금이 풀리는 30초 뒤 다음 요청이 다시 시작한다
+    - 둘이 겹쳐 써도 `version` 비교로 더 새 값만 남는다
 
 ---
 
@@ -435,7 +449,7 @@ AI 결과의 모양은 협의하면서 "점수와 원인 하나"에서 "혼잡 �
   3. 결과를 화면 상태로 매핑한다(아래 AI 연동 계약)
   4. 화면 상태가 바뀌었으면 `congestion_history` 에 문서를 넣는다
   5. `spots` 최신값을 `calculated_at < window_end` 조건으로 갱신한다. `valid_until` 은 `window_end` 에서 두 구간 뒤(07:10 결과면 07:30). `calculated_at` 이 `pending_window_end` 를 따라잡으므로 분석 중이 풀린다
-  6. Redis 최신값을 갱신한다
+  6. Redis 최신값을 갱신한다. `version` 이 지금 값보다 작으면 쓰지 않는다
 - **이 순서인 이유**: 최신값을 먼저 갱신하고 이력을 쓰기 전에 죽으면, 다시 시도할 때 1번에서 이미 반영된 결과로 보여 그 기록이 이력에서 빠진다. 이력을 먼저 쓰면 다시 시도할 때 이력이 한 번 더 들어갈 뿐이고 읽을 때 거른다
 - **실패**:
 
